@@ -1,4 +1,5 @@
 """AAC audio: reading .aac (ADTS) files, RTP packets (RFC 3640) and SDP lines."""
+import math
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +30,14 @@ class AACAudio:
     @property
     def frame_duration(self) -> float:
         return SAMPLES_PER_FRAME / self.sample_rate
+
+    def start(self, index: int) -> float:
+        """When a frame begins, in seconds from the first."""
+        return index * self.frame_duration
+
+    def index_at(self, seconds: float) -> int:
+        """The first frame that begins at or after this time."""
+        return math.ceil(seconds / self.frame_duration - 1e-9)
 
     def sdp_lines(self) -> list[str]:
         return [

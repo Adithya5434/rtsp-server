@@ -1,5 +1,4 @@
 import asyncio
-import math
 import secrets
 import struct
 import time
@@ -89,7 +88,7 @@ class Session:
         self.position = stream.keyframe_before(int(offset * stream.fps + 1e-6))
         time_in_file = self.position / stream.fps
         if stream.audio:               # first audio frame at or after the picture
-            self.audio_position = math.ceil(time_in_file / stream.audio.frame_duration - 1e-9)
+            self.audio_position = stream.audio.index_at(time_in_file)
         self.origin = self.clock - time_in_file
         self.played = loops * stream.duration + time_in_file
 

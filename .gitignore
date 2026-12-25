@@ -16,3 +16,6 @@ test.h264
 *.mp4
 *.al
 *.ul
+*.wav
+*.opus
+*.ogg

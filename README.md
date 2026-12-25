@@ -1,6 +1,6 @@
 # rtsp-server
 
-A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264 and H.265 video, with AAC or G.711 audio, to players such as ffplay, mpv and VLC, and has no dependencies outside the standard library.
+A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264 and H.265 video, with AAC, Opus, G.711 or uncompressed audio, to players such as ffplay, mpv and VLC, and has no dependencies outside the standard library.
 
 > Early version (0.x). The API may change.
 
@@ -8,7 +8,7 @@ A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server lib
 
 - Stream an H.264 or H.265 file, or send frames from your own code
 - Play, pause and seek (seeking works on files)
-- AAC or G.711 audio, from a file or from your own code
+- AAC, Opus, G.711, L16 or L24 audio, from a file or from your own code
 - RTP over UDP or over the RTSP TCP connection
 - Several streams and several viewers at once
 - Multicast for local networks (off unless you turn it on)
@@ -68,6 +68,18 @@ ffmpeg -i input.mp4 -vn -ac 1 -ar 8000 -f alaw sound.al
 ffmpeg -i input.mp4 -vn -ac 1 -ar 8000 -f mulaw sound.ul
 ```
 
+For uncompressed audio give a WAV file with 16 bit (L16) or 24 bit (L24) samples, mono or stereo. It keeps full quality but uses much more bandwidth, about 1.5 Mbps for 16 bit stereo at 48,000 Hz:
+
+```
+ffmpeg -i input.mp4 -vn -c:a pcm_s16le sound.wav
+```
+
+Opus works from an Ogg file (`.opus` or `.ogg`), mono or stereo:
+
+```
+ffmpeg -i input.mp4 -vn -c:a libopus sound.opus
+```
+
 The video sets the length: longer audio is cut off, and shorter audio leaves silence.
 
 ## Send frames yourself
@@ -96,6 +108,15 @@ camera.send_audio(aac_frames)
 
 For G.711 use `audio_codec="pcma"` or `"pcmu"` and pass `send_audio()` any number of raw samples.
 
+For uncompressed audio use `audio_codec="l16"` or `"l24"`, say what your samples are with `audio_rate` and `audio_channels`, and pass `send_audio()` raw little-endian samples, ideally about 20 ms at a time:
+
+```python
+camera = server.add_stream("/cam", codec="h264", audio_codec="l16",
+                           audio_rate=48000, audio_channels=1)
+```
+
+For Opus use `audio_codec="opus"` (with `audio_channels=1` for mono) and pass `send_audio()` one Opus packet at a time, as your encoder produces them.
+
 Viewers cannot connect until the video settings (and for AAC, the first audio) have arrived. If your source gives capture times, pass them as `timestamp` to both methods (seconds, on the same clock) for exact sync. [examples/live_audio.py](https://github.com/Adithya5434/rtsp-server/blob/main/examples/live_audio.py) feeds two files in as if they were live.
 
 See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/main/examples/live_stream.py) for a complete example.
@@ -105,12 +126,12 @@ See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/ma
 | Call | What it does |
 |---|---|
 | `RTSPServer(host="127.0.0.1", port=8554, session_timeout=60, username=None, password=None)` | Creates a server |
-| `server.add_stream(path, file=None, codec=None, loop=True, fps=25, audio=None, audio_codec=None, multicast=False)` | Adds a stream and returns it. Without `file`, give `codec="h264"` or `"h265"` |
+| `server.add_stream(path, file=None, codec=None, loop=True, fps=25, audio=None, audio_codec=None, multicast=False, audio_rate=48000, audio_channels=2)` | Adds a stream and returns it. Without `file`, give `codec="h264"` or `"h265"` |
 | `server.remove_stream(path)` | Removes a stream and disconnects its viewers |
 | `server.run()` | Runs until Ctrl+C |
 | `server.start()`, `server.stop()` | Runs in the background, then stops |
 | `stream.send_frame(data, timestamp=None)` | Sends one frame (streams without a file). `timestamp` is in seconds |
-| `stream.send_audio(data, timestamp=None)` | Sends audio (live streams with `audio_codec` `"aac"`, `"pcma"` or `"pcmu"`) |
+| `stream.send_audio(data, timestamp=None)` | Sends audio (live streams with `audio_codec` `"aac"`, `"pcma"`, `"pcmu"`, `"l16"`, `"l24"` or `"opus"`) |
 | `stream.pause()`, `stream.resume()` | Stops and restarts sending to all viewers |
 | `stream.viewers` | Number of viewers playing |
 | `stream.remove()` | Same as `server.remove_stream()` |
@@ -159,7 +180,9 @@ ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
 - [x] AAC audio from files
 - [x] Live audio (AAC)
 - [x] G.711 audio
-- [ ] Opus, L16/L24, G.722, G.726 and MP3 audio
+- [x] L16 and L24 audio
+- [x] Opus audio
+- [ ] G.722, G.726 and MP3 audio
 - [ ] MJPEG, MPEG-TS and AV1
 - [x] Multicast
 - [ ] Recording

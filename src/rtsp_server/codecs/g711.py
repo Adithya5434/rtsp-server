@@ -3,6 +3,7 @@
 It offers the same names as aac.py's AACAudio. There is no header of any kind,
 so the bytes go into RTP packets just as they are.
 """
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,6 +29,14 @@ class G711Audio:
     @property
     def duration(self) -> float:
         return sum(map(len, self.frames)) / SAMPLE_RATE
+
+    def start(self, index: int) -> float:
+        """When a frame begins, in seconds from the first."""
+        return index * self.frame_duration
+
+    def index_at(self, seconds: float) -> int:
+        """The first frame that begins at or after this time."""
+        return math.ceil(seconds / self.frame_duration - 1e-9)
 
     def sdp_lines(self) -> list[str]:
         return [f"a=rtpmap:{self.payload_type} {self.codec.upper()}/{SAMPLE_RATE}",

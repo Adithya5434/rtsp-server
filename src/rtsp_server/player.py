@@ -61,8 +61,11 @@ async def _play_live(session: Session) -> None:
         latest = max(latest, when)
         # One link between media time and real time for both tracks, so that
         # their sender reports agree even if audio arrives in bursts
-        send = send_video if kind == "video" else send_audio
-        send(session, frame, when, anchor + when)
+        if kind == "video":
+            send_video(session, frame, when, anchor + when)
+        else:                              # audio frames and their offsets
+            for offset, piece in frame:
+                send_audio(session, piece, when + offset, anchor + when + offset)
         await session.flush()
 
 
@@ -77,7 +80,7 @@ async def _play_file(session: Session) -> None:
         if session.position < len(stream.frames):
             video_at = session.position / stream.fps
         if audio and session.audio_position < len(audio.frames):
-            at = session.audio_position * audio.frame_duration
+            at = audio.start(session.audio_position)
             if at < stream.duration:          # the video decides the length
                 audio_at = at
 

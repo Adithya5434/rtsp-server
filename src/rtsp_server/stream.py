@@ -2,13 +2,13 @@ import time
 from bisect import bisect_right
 from pathlib import Path
 
-from .codecs import aac, g711, h264, h265
+from .codecs import aac, g711, h264, h265, opus, pcm
 from .codecs.h264 import split_nals
 
 FORMATS = {"h264": h264, "h265": h265}
 EXTENSIONS = {".h264": "h264", ".264": "h264",
               ".h265": "h265", ".265": "h265", ".hevc": "h265"}
-AUDIO_CODECS = ("aac", "pcma", "pcmu")
+AUDIO_CODECS = ("aac", "pcma", "pcmu", "l16", "l24", "opus")
 # Any other audio file is read as AAC
 AUDIO_EXTENSIONS = {".al": "pcma", ".alaw": "pcma", ".pcma": "pcma",
                     ".ul": "pcmu", ".ulaw": "pcmu", ".mulaw": "pcmu", ".pcmu": "pcmu"}
@@ -17,11 +17,16 @@ AUDIO_EXTENSIONS = {".al": "pcma", ".alaw": "pcma", ".pcma": "pcma",
 class Stream:
     def __init__(self, path: str, file: str | None = None, codec: str | None = None,
                  loop: bool = True, fps: float = 25, server=None, audio: str | None = None,
-                 audio_codec: str | None = None, multicast: bool = False):
+                 audio_codec: str | None = None, multicast: bool = False,
+                 audio_rate: int = 48000, audio_channels: int = 2):
         if audio is not None and file is None:
             raise ValueError("an audio file needs a video file; for live audio use audio_codec")
         if audio_codec is not None and (file is not None or audio_codec not in AUDIO_CODECS):
             raise ValueError(f"audio_codec must be one of {AUDIO_CODECS}, on a stream without a file")
+        if audio_codec in pcm.WIDTHS and (audio_channels not in (1, 2) or audio_rate < 1000):
+            raise ValueError("audio_channels must be 1 or 2, and audio_rate at least 1000")
+        if audio_codec == "opus" and audio_channels not in (1, 2):
+            raise ValueError("audio_channels must be 1 or 2")
         if file is not None:
             if not Path(file).is_file():
                 raise FileNotFoundError(file)
@@ -33,14 +38,24 @@ class Stream:
         self.file = file
         self.audio_codec = audio_codec
         # For live AAC this stays None until the first send_audio(), which
-        # brings the decoder settings. G.711 needs no settings.
+        # brings the decoder settings. The others need none from the data.
         self.audio = None
-        if audio is not None:
+        if audio is not None and Path(audio).suffix.lower() == ".wav":
+            self.audio = pcm.load(audio)
+            self.audio_codec = self.audio.codec
+        elif audio is not None and Path(audio).suffix.lower() in (".opus", ".ogg"):
+            self.audio = opus.load(audio)
+            self.audio_codec = "opus"
+        elif audio is not None:
             self.audio_codec = AUDIO_EXTENSIONS.get(Path(audio).suffix.lower(), "aac")
             self.audio = (aac.load(audio) if self.audio_codec == "aac"
                           else g711.load(audio, self.audio_codec))
         elif audio_codec in g711.PAYLOAD_TYPES:
             self.audio = g711.parse(b"", audio_codec)
+        elif audio_codec in pcm.WIDTHS:
+            self.audio = pcm.parse(b"", audio_codec, audio_rate, audio_channels)
+        elif audio_codec == "opus":
+            self.audio = opus.parse(b"", audio_channels)
         self.has_audio = audio is not None or audio_codec is not None
         self._next_audio = None        # when the next live audio frame is expected
         self.codec = codec
@@ -125,7 +140,8 @@ class Stream:
         """Send audio to everyone watching. Safe from any thread.
 
         data is whole ADTS frames for "aac", or any number of samples for
-        "pcma" and "pcmu".
+        "pcma" and "pcmu". For "l16" and "l24" it is raw little-endian samples,
+        with the channels taking turns. For "opus" it is one Opus packet.
 
         timestamp is when the first frame starts, on the same clock as
         send_frame(). Leave it out to follow on from the previous audio.
@@ -136,10 +152,15 @@ class Stream:
             audio, used = aac.parse(bytes(data))
             if used != len(data):
                 raise ValueError("send_audio() needs whole ADTS frames")
+        elif self.audio_codec in pcm.WIDTHS:
+            audio = pcm.parse(bytes(data), self.audio_codec,
+                              self.audio.sample_rate, self.audio.channels)
+        elif self.audio_codec == "opus":
+            audio = opus.parse(bytes(data), self.audio.channels)
         else:
             audio = g711.parse(bytes(data), self.audio_codec)
-            if not audio.frames:
-                return
+        if not audio.frames:
+            return
         if timestamp is None:
             # Frames are evenly spaced. Only jump to the clock after a gap or
             # a large drift, so uneven calls do not make the sound stutter.
@@ -151,17 +172,18 @@ class Stream:
         self._server._call(self._deliver_audio, audio, timestamp)
 
     def _deliver_audio(self, audio, when: float) -> None:
-        frames, audio.frames = audio.frames, []
+        frames = [(audio.start(i), frame) for i, frame in enumerate(audio.frames)]
+        audio.frames = []
         self.audio = audio             # remember the settings for DESCRIBE
         for session in self._viewers:
             if self.paused or session.need_keyframe:
                 session.touch()        # start with the picture, not before it
                 continue
-            for i, frame in enumerate(frames):
-                if session.queue.full():   # viewer too slow: skip ahead
-                    self._drop_queued(session)
-                    break
-                session.queue.put_nowait(("audio", frame, when + i * audio.frame_duration))
+            if session.queue.full():       # viewer too slow: skip ahead
+                self._drop_queued(session)
+                continue
+            # One entry for each call, however many packets it makes
+            session.queue.put_nowait(("audio", frames, when))
 
     def _drop_queued(self, session) -> None:
         while not session.queue.empty():

@@ -136,11 +136,13 @@ class RTSPServer:
 
     def add_stream(self, path: str, file: str | None = None, codec: str | None = None, loop: bool = True, fps: float = 25,
                    audio: str | None = None, audio_codec: str | None = None,
-                   multicast: bool = False) -> Stream:
+                   multicast: bool = False, audio_rate: int = 48000,
+                   audio_channels: int = 2) -> Stream:
         path = "/" + path.strip("/")
         if path in self.streams:
             raise ValueError(f"stream already exists: {path}")
-        stream = Stream(path, file, codec, loop, fps, server=self, audio=audio, audio_codec=audio_codec, multicast=multicast)
+        stream = Stream(path, file, codec, loop, fps, server=self, audio=audio, audio_codec=audio_codec, multicast=multicast,
+                        audio_rate=audio_rate, audio_channels=audio_channels)
         self.streams[path] = stream
         return stream
 

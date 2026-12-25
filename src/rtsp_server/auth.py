@@ -28,12 +28,15 @@ def check(header: str, method: str, uri: str, nonce: str,
     if scheme.lower() != "digest":
         return False
     params = {name.lower(): quoted or plain for name, quoted, plain in _PARAMETER.findall(rest)}
+    # VLC signs the stream's address even when it asks for a track inside it
+    stream = uri.rstrip("/").removesuffix("/trackID=0")
+    signed = params.get("uri")
     if (params.get("username") != username or params.get("nonce") != nonce
-            or params.get("uri") != uri):
+            or signed not in (uri, stream, stream + "/")):
         return False
 
     secret = _md5(f"{username}:{REALM}:{password}")
-    request = _md5(f"{method}:{uri}")
+    request = _md5(f"{method}:{signed}")
     expected = _md5(f"{secret}:{nonce}:{request}")
     # compare_digest takes the same time however much of the guess is right
     return hmac.compare_digest(expected.encode(), params.get("response", "").encode())

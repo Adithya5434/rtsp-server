@@ -13,7 +13,7 @@ EXTENSIONS = {".h264": "h264", ".264": "h264",
 class Stream:
     def __init__(self, path: str, file: str | None = None, codec: str | None = None,
                  loop: bool = True, fps: float = 25, server=None, audio: str | None = None,
-                 audio_codec: str | None = None):
+                 audio_codec: str | None = None, multicast: bool = False):
         if audio is not None and file is None:
             raise ValueError("an audio file needs a video file; for live audio use audio_codec")
         if audio_codec is not None and (file is not None or audio_codec != "aac"):
@@ -35,6 +35,8 @@ class Stream:
         self.format = FORMATS[codec]   # the h264 or h265 module
         self.loop = loop
         self.paused = False
+        self.multicast = multicast
+        self._broadcast = None          # the shared multicast sender, while in use
         self.fps = fps
         self.frames: list[list[bytes]] = []
         self._sets = {}                # NAL type -> latest parameter set
@@ -80,7 +82,12 @@ class Stream:
 
     @property
     def viewers(self) -> int:
-        return len(self._viewers)
+        shared = self._broadcast
+        if shared is None:
+            return len(self._viewers)
+        # The shared sender is not a viewer; the sessions listening to it are
+        own = len(self._viewers - {shared.session})
+        return own + len(shared.listeners)
 
     def pause(self) -> None:
         self.paused = True

@@ -10,6 +10,7 @@ from . import aac, auth
 from .stream import Stream
 from .player import play
 from .message import Request, Response, RTSPError, parse_request
+from .multicast import Broadcast
 from .npt import parse_start
 from .sdp import build_sdp
 from .rtp import RTPSender
@@ -83,6 +84,7 @@ class RTSPServer:
 
     async def _main(self, started: Future) -> None:
         self._stopping = asyncio.Event()
+        self._group_lock = asyncio.Lock()
         try:
             server = await asyncio.start_server(self._handle_client, self.host, self.port)
         except Exception as error:
@@ -133,11 +135,12 @@ class RTSPServer:
 
 
     def add_stream(self, path: str, file: str | None = None, codec: str | None = None, loop: bool = True, fps: float = 25,
-                   audio: str | None = None, audio_codec: str | None = None) -> Stream:
+                   audio: str | None = None, audio_codec: str | None = None,
+                   multicast: bool = False) -> Stream:
         path = "/" + path.strip("/")
         if path in self.streams:
             raise ValueError(f"stream already exists: {path}")
-        stream = Stream(path, file, codec, loop, fps, server=self, audio=audio, audio_codec=audio_codec)
+        stream = Stream(path, file, codec, loop, fps, server=self, audio=audio, audio_codec=audio_codec, multicast=multicast)
         self.streams[path] = stream
         return stream
 
@@ -239,13 +242,18 @@ class RTSPServer:
             session = self._find_session(request)
             if session is None or session.writer is not writer or session.stream is not stream:
                 return Response(454)
-            if number in session.tracks or session.state != "ready":
+            if number in session.tracks or number in session.multicast_tracks or session.state != "ready":
                 return Response(455)        # changing a track is not supported
-        choice = parse_transport(request.headers.get("transport", ""))
+        choice = parse_transport(request.headers.get("transport", ""), stream.multicast)
         if choice is None:
             return Response(461)
 
         kind, first, second = choice
+        # A session cannot mix multicast and unicast tracks
+        if session and (kind == "multicast") != bool(session.multicast_tracks):
+            return Response(461)
+        if kind == "multicast":
+            return await self._setup_multicast(stream, number, session, writer)
         if number == AUDIO:
             media = Track(writer, RTPSender(aac.PAYLOAD_TYPE, stream.audio.sample_rate))
         else:
@@ -268,6 +276,26 @@ class RTSPServer:
                          f"server_port={port}-{port + 1}")
 
         session.tracks[number] = media
+        return self._setup_reply(session, transport)
+
+    async def _setup_multicast(self, stream: Stream, number: int, session: Session | None,
+                               writer: asyncio.StreamWriter) -> Response:
+        async with self._group_lock:   # two viewers must not create two senders
+            if stream._broadcast is None:
+                try:
+                    stream._broadcast = await Broadcast.create(stream, self.host)
+                except OSError:
+                    log.exception("cannot send multicast")
+                    return Response(461)
+        shared = stream._broadcast
+        session = session or Session(stream, writer)
+        session.broadcast = shared
+        session.multicast_tracks.add(number)
+        port = shared.port_of(number)
+        return self._setup_reply(session, (f"RTP/AVP;multicast;destination={shared.address};"
+                                           f"port={port}-{port + 1};ttl={shared.ttl}"))
+
+    def _setup_reply(self, session: Session, transport: str) -> Response:
         self.sessions[session.id] = session
         return Response(200, {
             "Transport": transport,
@@ -284,6 +312,13 @@ class RTSPServer:
     def _end_session(self, session: Session) -> None:
         session.close()                # stop sending, close UDP sockets
         self.sessions.pop(session.id, None)
+        shared = session.broadcast
+        if shared:
+            shared.leave(session)
+            if not any(other.broadcast is shared for other in self.sessions.values()):
+                shared.close()         # the last multicast viewer has gone
+                if session.stream._broadcast is shared:
+                    session.stream._broadcast = None
 
     def _play(self, request: Request) -> Response:
         session = self._find_session(request)
@@ -292,8 +327,10 @@ class RTSPServer:
         stream = session.stream
         if not stream.ready:
             return Response(503)
-        # A live stream cannot seek, so its Range header is ignored
-        if stream.file is not None and "range" in request.headers:
+        shared = session.broadcast
+        # A live stream cannot seek, so its Range header is ignored. Neither
+        # can one multicast viewer: the others are watching the same packets.
+        if stream.file is not None and not shared and "range" in request.headers:
             try:
                 start = parse_start(request.headers["range"])
             except ValueError:
@@ -305,19 +342,25 @@ class RTSPServer:
                     session.task.cancel()
                     session.task = None
                 session.seek(start)
-        if session.task is None or session.task.done():
-            session.task = asyncio.create_task(play(session))
+        if shared:
+            shared.join(session)
+            source, numbers = shared.session, session.multicast_tracks
+        else:
+            if session.task is None or session.task.done():
+                session.task = asyncio.create_task(play(session))
+            source, numbers = session, session.tracks
         session.state = "playing"
 
         base = re.sub(r"/trackID=\d+$", "", request.uri.rstrip("/"))
         headers = {"Session": session.id}
         # Must not go back when the file loops, or the player freezes after PAUSE
-        headers["Range"] = f"npt={session.played:.3f}-"
+        headers["Range"] = f"npt={source.played:.3f}-"
         info = []                      # where each track's numbering starts
-        for number, track in sorted(session.tracks.items()):
+        for number in sorted(numbers):
+            track = source.tracks[number]
             entry = f"url={base}/trackID={number};seq={track.rtp.sequence}"
             if stream.file is not None:
-                entry += f";rtptime={track.timestamp(session.clock)}"
+                entry += f";rtptime={track.timestamp(source.clock)}"
             info.append(entry)
         headers["RTP-Info"] = ",".join(info)
         return Response(200, headers)
@@ -328,8 +371,11 @@ class RTSPServer:
             return Response(454)
         if session.state != "playing":
             return Response(455)
-        session.task.cancel()      # stop sending; position and timestamp are kept
-        session.task = None
+        if session.broadcast:
+            session.broadcast.leave(session)   # others may still be watching
+        else:
+            session.task.cancel()  # stop sending; position and timestamp are kept
+            session.task = None
         session.state = "ready"
         return Response(200, {"Session": session.id})
 

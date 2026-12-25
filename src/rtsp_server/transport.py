@@ -8,8 +8,10 @@ def _pair(value: str, low: int, high: int) -> tuple[int, int] | None:
     return numbers if all(low <= n <= high for n in numbers) else None
 
 
-def parse_transport(header: str) -> tuple[str, int, int] | None:
-    """Pick the first option we support: ("tcp", ch1, ch2) or ("udp", port1, port2)."""
+def parse_transport(header: str, multicast: bool = False) -> tuple[str, int, int] | None:
+    """Pick the first option we support: ("tcp", ch1, ch2), ("udp", port1, port2)
+    or, for a multicast stream, ("multicast", 0, 0): there we choose the ports.
+    """
     for option in header.split(","):
         parts = option.strip().split(";")
         protocol = parts[0].upper()
@@ -26,4 +28,6 @@ def parse_transport(header: str) -> tuple[str, int, int] | None:
             ports = _pair(params.get("client_port", ""), 1, 65535)
             if ports:
                 return ("udp", *ports)
+        elif protocol in ("RTP/AVP", "RTP/AVP/UDP") and multicast:
+            return ("multicast", 0, 0)
     return None

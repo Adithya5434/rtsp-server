@@ -11,6 +11,7 @@ A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server lib
 - AAC audio, from a file or from your own code
 - RTP over UDP or over the RTSP TCP connection
 - Several streams and several viewers at once
+- Multicast for local networks (off unless you turn it on)
 
 ## Install
 
@@ -95,7 +96,7 @@ See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/ma
 | Call | What it does |
 |---|---|
 | `RTSPServer(host="127.0.0.1", port=8554, session_timeout=60, username=None, password=None)` | Creates a server |
-| `server.add_stream(path, file=None, codec=None, loop=True, fps=25, audio=None, audio_codec=None)` | Adds a stream and returns it. Without `file`, give `codec="h264"` or `"h265"` |
+| `server.add_stream(path, file=None, codec=None, loop=True, fps=25, audio=None, audio_codec=None, multicast=False)` | Adds a stream and returns it. Without `file`, give `codec="h264"` or `"h265"` |
 | `server.remove_stream(path)` | Removes a stream and disconnects its viewers |
 | `server.run()` | Runs until Ctrl+C |
 | `server.start()`, `server.stop()` | Runs in the background, then stops |
@@ -105,6 +106,26 @@ See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/ma
 | `stream.viewers` | Number of viewers playing |
 | `stream.remove()` | Same as `server.remove_stream()` |
 
+
+## Multicast
+
+With multicast the server sends each packet once, however many viewers there are. It is off by default:
+
+```python
+server = RTSPServer(host="0.0.0.0")
+server.add_stream("/test", file="video.h264", multicast=True)
+```
+
+The player has to ask for it (other viewers still get their own copy):
+
+```
+ffplay -rtsp_transport udp_multicast rtsp://192.168.1.5:8554/test
+mpv --rtsp-transport=udp_multicast rtsp://192.168.1.5:8554/test
+```
+
+- Multicast viewers share one picture, so they cannot seek, and pausing only stops it for everyone when the last one pauses.
+- It reaches your local network only, and Wi-Fi often handles it badly. With the default `host="127.0.0.1"` it stays on your computer.
+- The password protects the RTSP requests only. Anyone on the network who joins the group can receive the video.
 
 ## Password
 
@@ -129,7 +150,8 @@ ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
 - [x] AAC audio from files
 - [x] Live audio (AAC)
 - [ ] Other codecs
-- [ ] Recording and multicast
+- [x] Multicast
+- [ ] Recording
 
 ## License
 

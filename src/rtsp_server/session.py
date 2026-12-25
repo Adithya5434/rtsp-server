@@ -60,6 +60,9 @@ class Session:
     tracks: dict[int, Track] = field(default_factory=dict)
     id: str = field(default_factory=lambda: secrets.token_hex(8))
     state: str = "ready"
+    # A multicast viewer has no tracks of its own: it listens to the stream's
+    broadcast: object | None = None
+    multicast_tracks: set[int] = field(default_factory=set)
     position: int = 0                  # next video frame in the file
     audio_position: int = 0            # next audio frame in the file
     # Both tracks are timed against one clock, in seconds. It never goes back.

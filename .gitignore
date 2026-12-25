@@ -19,3 +19,6 @@ test.h264
 *.wav
 *.opus
 *.ogg
+*.mp3
+*.g722
+*.g726

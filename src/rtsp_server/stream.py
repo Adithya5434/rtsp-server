@@ -3,16 +3,17 @@ from bisect import bisect_right
 from pathlib import Path
 
 from . import media
-from .codecs import aac, g711, h264, h265, opus, pcm
+from .codecs import aac, adpcm, g711, h264, h265, mp3, opus, pcm
 from .codecs.h264 import split_nals
 
 FORMATS = {"h264": h264, "h265": h265}
 EXTENSIONS = {".h264": "h264", ".264": "h264",
               ".h265": "h265", ".265": "h265", ".hevc": "h265"}
-AUDIO_CODECS = ("aac", "pcma", "pcmu", "l16", "l24", "opus")
+AUDIO_CODECS = ("aac", "pcma", "pcmu", "l16", "l24", "opus", "mp3", "g726", *adpcm.BITS)
 # Any other audio file is read as AAC
 AUDIO_EXTENSIONS = {".al": "pcma", ".alaw": "pcma", ".pcma": "pcma",
-                    ".ul": "pcmu", ".ulaw": "pcmu", ".mulaw": "pcmu", ".pcmu": "pcmu"}
+                    ".ul": "pcmu", ".ulaw": "pcmu", ".mulaw": "pcmu", ".pcmu": "pcmu",
+                    ".g722": "g722", ".g726": "g726-32"}
 
 
 class Stream:
@@ -42,26 +43,44 @@ class Stream:
 
         self.path = path
         self.file = file
+        if audio_codec == "g726":
+            audio_codec = "g726-32"    # the usual rate
         self.audio_codec = audio_codec
+        self._mp3 = None               # splits live MP3 into frames
         # For live AAC this stays None until the first send_audio(), which
         # brings the decoder settings. The others need none from the data.
         self.audio = None
         if audio is not None and Path(audio).suffix.lower() == ".wav":
-            self.audio = pcm.load(audio)
-            self.audio_codec = self.audio.codec
+            try:
+                self.audio = pcm.load(audio)
+            except ValueError:         # G.722, G.726 and so on need PyAV
+                self.audio = media.load_audio(audio)
+            self.audio_codec = getattr(self.audio, "codec", "aac")
+        elif audio is not None and Path(audio).suffix.lower() == ".mp3":
+            self.audio = media.load_audio(audio)
+            self.audio_codec = "mp3"
         elif audio is not None and Path(audio).suffix.lower() in (".opus", ".ogg"):
             self.audio = opus.load(audio)
             self.audio_codec = "opus"
         elif audio is not None:
             self.audio_codec = AUDIO_EXTENSIONS.get(Path(audio).suffix.lower(), "aac")
-            self.audio = (aac.load(audio) if self.audio_codec == "aac"
-                          else g711.load(audio, self.audio_codec))
+            if self.audio_codec == "aac":
+                self.audio = aac.load(audio)
+            elif self.audio_codec in adpcm.BITS:
+                self.audio = adpcm.load(audio, self.audio_codec)
+            else:
+                self.audio = g711.load(audio, self.audio_codec)
         elif audio_codec in g711.PAYLOAD_TYPES:
             self.audio = g711.parse(b"", audio_codec)
         elif audio_codec in pcm.WIDTHS:
             self.audio = pcm.parse(b"", audio_codec, audio_rate, audio_channels)
         elif audio_codec == "opus":
             self.audio = opus.parse(b"", audio_channels)
+        elif audio_codec in adpcm.BITS:
+            self.audio = adpcm.parse(b"", audio_codec)
+        elif audio_codec == "mp3":
+            self._mp3 = mp3.LiveMP3()
+            self.audio = mp3.MP3Audio([], [])
         self.has_audio = audio is not None or audio_codec is not None
         self._next_audio = None        # when the next live audio frame is expected
         self.codec = codec
@@ -182,6 +201,8 @@ class Stream:
         data is whole ADTS frames for "aac", or any number of samples for
         "pcma" and "pcmu". For "l16" and "l24" it is raw little-endian samples,
         with the channels taking turns. For "opus" it is one Opus packet.
+        "g722" and "g726" take any number of encoded bytes, and "mp3" any
+        piece of an MP3 byte stream.
 
         timestamp is when the first frame starts, on the same clock as
         send_frame(). Leave it out to follow on from the previous audio.
@@ -197,6 +218,10 @@ class Stream:
                               self.audio.sample_rate, self.audio.channels)
         elif self.audio_codec == "opus":
             audio = opus.parse(bytes(data), self.audio.channels)
+        elif self.audio_codec in adpcm.BITS:
+            audio = adpcm.parse(bytes(data), self.audio_codec)
+        elif self.audio_codec == "mp3":
+            audio = self._mp3.parse(bytes(data))
         else:
             audio = g711.parse(bytes(data), self.audio_codec)
         if not audio.frames:

@@ -4,7 +4,7 @@ A container holds already encoded video and audio; nothing is converted here.
 """
 from dataclasses import dataclass
 
-from .codecs import aac, g711, opus, pcm
+from .codecs import aac, adpcm, g711, mp3, opus, pcm
 from .codecs.h264 import split_nals
 
 EXTENSIONS = (".mp4", ".m4v", ".mov", ".mkv", ".webm")
@@ -23,11 +23,33 @@ class Media:
     audio: object = None               # one of the audio classes, or None
 
 
-def load(file: str, with_audio: bool = True) -> Media:
+def _import_av():
     try:
         import av
     except ImportError:
         raise ImportError('reading this file needs PyAV: pip install "rtsp-server[files]"') from None
+    return av
+
+
+def load_audio(file: str):
+    """The sound of an MP3, WAV or similar file, as one of the audio classes."""
+    av = _import_av()
+    with av.open(file) as container:
+        if not container.streams.audio:
+            raise ValueError(f"no audio in {file}")
+        sound = container.streams.audio[0]
+        packets, lengths = [], []
+        for packet in container.demux(sound):
+            if packet.size:
+                packets.append(bytes(packet))
+                lengths.append(float((packet.duration or 0) * packet.time_base))
+        if not packets:
+            raise ValueError(f"no audio in {file}")
+        return _audio(sound.codec_context, packets, lengths, file)
+
+
+def load(file: str, with_audio: bool = True) -> Media:
+    av = _import_av()
 
     with av.open(file) as container:
         if not container.streams.video:
@@ -41,7 +63,7 @@ def load(file: str, with_audio: bool = True) -> Media:
 
         # MP4 and MKV keep NAL units with lengths; we need start codes (Annex B)
         converter = av.BitStreamFilterContext(f"{video.codec_context.name}_mp4toannexb", video)
-        frames, shown, packets = [], [], []
+        frames, shown, packets, lengths = [], [], [], []
         for packet in container.demux([s for s in (video, sound) if s]):
             if not packet.size:
                 continue
@@ -58,9 +80,10 @@ def load(file: str, with_audio: bool = True) -> Media:
                 length = float((packet.duration or 0) * packet.time_base)
                 if start + length > 0:          # skip the encoder's warm-up
                     packets.append(bytes(packet))
+                    lengths.append(length)
         if not frames:
             raise ValueError(f"no video frames in {file}")
-        audio = _audio(sound.codec_context, packets, file) if sound and packets else None
+        audio = _audio(sound.codec_context, packets, lengths, file) if sound and packets else None
 
     first = min(shown)
     shown = [time - first for time in shown]
@@ -74,7 +97,7 @@ def load(file: str, with_audio: bool = True) -> Media:
     return Media(codec, frames, shown, sent, duration, audio)
 
 
-def _audio(context, packets: list[bytes], file: str):
+def _audio(context, packets: list[bytes], lengths: list[float], file: str):
     name, rate, channels = context.name, context.sample_rate, context.channels
     if name in ("aac", "aac_fixed"):
         config = context.extradata
@@ -89,6 +112,17 @@ def _audio(context, packets: list[bytes], file: str):
         return opus.OpusAudio(channels, packets)
     if name in G711_CODECS and rate == 8000 and channels == 1:
         return g711.parse(b"".join(packets), G711_CODECS[name])
+    if name in ("mp3", "mp3float"):
+        return mp3.MP3Audio(packets, lengths)
+    if name == "g722" and channels == 1:
+        return adpcm.parse(b"".join(packets), "g722")
+    if name in ("g726", "g726le") and channels == 1:
+        kind = f"g726-{context.bit_rate // 1000}"
+        if kind in adpcm.BITS:
+            data = b"".join(packets)
+            if name == "g726":         # FFmpeg's name for the other bit order
+                data = adpcm.reorder(data, adpcm.BITS[kind])
+            return adpcm.parse(data[:len(data) - len(data) % adpcm.BITS[kind]], kind)
     if name in PCM_CODECS and channels <= 2:
         return pcm.parse(b"".join(packets), PCM_CODECS[name], rate, channels)
     raise ValueError(f"unsupported audio codec {name!r} in {file}; convert it to AAC or Opus")

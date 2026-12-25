@@ -81,7 +81,7 @@ async def _play_file(session: Session) -> None:
             video_at = stream.sent_at(session.position)
         if audio and session.audio_position < len(audio.frames):
             at = audio.start(session.audio_position)
-            if at < stream.duration:          # the video decides the length
+            if at < stream.duration - 1e-6:   # the video decides the length
                 audio_at = at
 
         if video_at == audio_at == math.inf:  # end of the file

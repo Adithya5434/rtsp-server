@@ -4,7 +4,6 @@ import secrets
 import socket
 from ipaddress import ip_address
 
-from . import aac
 from .player import play
 from .rtp import RTPSender
 from .session import AUDIO, VIDEO, Session, Track
@@ -58,7 +57,7 @@ class Broadcast:
         try:
             for number in numbers:
                 if number == AUDIO:
-                    rtp = RTPSender(aac.PAYLOAD_TYPE, stream.audio.sample_rate)
+                    rtp = RTPSender(stream.audio.payload_type, stream.audio.sample_rate)
                 else:
                     rtp = RTPSender()
                 port = broadcast.port_of(number)

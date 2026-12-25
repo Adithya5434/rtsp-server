@@ -1,16 +1,15 @@
 import asyncio
 import math
 
-from . import aac
 from .rtp import MAX_PAYLOAD
 from .session import AUDIO, VIDEO, Session, Track
 
 
 def send_packets(track: Track, payloads: list[bytes], clock: float,
-                 due: float | None, mark_all: bool = False) -> None:
+                 due: float | None, mark: bool = True) -> None:
     timestamp = track.timestamp(clock)
     for i, payload in enumerate(payloads):
-        marker = mark_all or i == len(payloads) - 1
+        marker = mark and i == len(payloads) - 1
         track.send(track.rtp.packet(payload, timestamp, marker, due))
     track.report_if_due()
 
@@ -27,9 +26,8 @@ def send_video(session: Session, frame: list[bytes], clock: float,
 def send_audio(session: Session, frame: bytes, clock: float, due: float) -> None:
     track = session.tracks.get(AUDIO)
     if track:
-        payloads = aac.packets(frame, MAX_PAYLOAD)
-        # The marker goes on the packet that completes a frame
-        send_packets(track, payloads, clock, due, mark_all=len(payloads) == 1)
+        audio = session.stream.audio
+        send_packets(track, audio.packets(frame, MAX_PAYLOAD), clock, due, audio.marks_frames)
 
 
 async def play(session: Session) -> None:

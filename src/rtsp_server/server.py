@@ -6,7 +6,7 @@ import time
 from concurrent.futures import Future
 from urllib.parse import urlsplit
 
-from . import aac, auth
+from . import auth
 from .stream import Stream
 from .player import play
 from .message import Request, Response, RTSPError, parse_request
@@ -211,7 +211,8 @@ class RTSPServer:
             }
             address = writer.get_extra_info("sockname")[0]
             body = build_sdp(path, stream.format.sdp_lines(stream.parameter_sets), address, stream.duration,
-                             stream.audio.sdp_lines() if stream.audio else None)
+                             stream.audio.sdp_lines() if stream.audio else None,
+                             stream.audio.payload_type if stream.audio else 97)
             return Response(200, headers, body)
 
         if request.method == "SETUP":
@@ -255,7 +256,7 @@ class RTSPServer:
         if kind == "multicast":
             return await self._setup_multicast(stream, number, session, writer)
         if number == AUDIO:
-            media = Track(writer, RTPSender(aac.PAYLOAD_TYPE, stream.audio.sample_rate))
+            media = Track(writer, RTPSender(stream.audio.payload_type, stream.audio.sample_rate))
         else:
             media = Track(writer, RTPSender())
         session = session or Session(stream, writer)

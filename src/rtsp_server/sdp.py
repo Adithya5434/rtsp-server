@@ -1,5 +1,6 @@
 def build_sdp(name: str, video_lines: list[str], address: str,
-              duration: float | None = None, audio_lines: list[str] | None = None) -> bytes:
+              duration: float | None = None, audio_lines: list[str] | None = None,
+              audio_type: int = 97) -> bytes:
     lines = [
         "v=0",                        # SDP version
         f"o=- 0 0 IN IP4 {address}",   # who created it
@@ -14,5 +15,5 @@ def build_sdp(name: str, video_lines: list[str], address: str,
         "a=control:trackID=0",        # URL of this track
     ]
     if audio_lines:
-        lines += ["m=audio 0 RTP/AVP 97", *audio_lines, "a=control:trackID=1"]
+        lines += [f"m=audio 0 RTP/AVP {audio_type}", *audio_lines, "a=control:trackID=1"]
     return ("\r\n".join(lines) + "\r\n").encode()

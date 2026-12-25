@@ -2,12 +2,16 @@ import time
 from bisect import bisect_right
 from pathlib import Path
 
-from . import aac, h264, h265
+from . import aac, g711, h264, h265
 from .h264 import split_nals
 
 FORMATS = {"h264": h264, "h265": h265}
 EXTENSIONS = {".h264": "h264", ".264": "h264",
               ".h265": "h265", ".265": "h265", ".hevc": "h265"}
+AUDIO_CODECS = ("aac", "pcma", "pcmu")
+# Any other audio file is read as AAC
+AUDIO_EXTENSIONS = {".al": "pcma", ".alaw": "pcma", ".pcma": "pcma",
+                    ".ul": "pcmu", ".ulaw": "pcmu", ".mulaw": "pcmu", ".pcmu": "pcmu"}
 
 
 class Stream:
@@ -16,8 +20,8 @@ class Stream:
                  audio_codec: str | None = None, multicast: bool = False):
         if audio is not None and file is None:
             raise ValueError("an audio file needs a video file; for live audio use audio_codec")
-        if audio_codec is not None and (file is not None or audio_codec != "aac"):
-            raise ValueError('audio_codec must be "aac", on a stream without a file')
+        if audio_codec is not None and (file is not None or audio_codec not in AUDIO_CODECS):
+            raise ValueError(f"audio_codec must be one of {AUDIO_CODECS}, on a stream without a file")
         if file is not None:
             if not Path(file).is_file():
                 raise FileNotFoundError(file)
@@ -27,8 +31,16 @@ class Stream:
 
         self.path = path
         self.file = file
-        # For live audio this stays None until the first send_audio()
-        self.audio = None if audio is None else aac.load(audio)
+        self.audio_codec = audio_codec
+        # For live AAC this stays None until the first send_audio(), which
+        # brings the decoder settings. G.711 needs no settings.
+        self.audio = None
+        if audio is not None:
+            self.audio_codec = AUDIO_EXTENSIONS.get(Path(audio).suffix.lower(), "aac")
+            self.audio = (aac.load(audio) if self.audio_codec == "aac"
+                          else g711.load(audio, self.audio_codec))
+        elif audio_codec in g711.PAYLOAD_TYPES:
+            self.audio = g711.parse(b"", audio_codec)
         self.has_audio = audio is not None or audio_codec is not None
         self._next_audio = None        # when the next live audio frame is expected
         self.codec = codec
@@ -110,28 +122,35 @@ class Stream:
         self._server._call(self._deliver, bytes(data), when)
 
     def send_audio(self, data: bytes, timestamp: float | None = None) -> None:
-        """Send AAC audio (whole ADTS frames) to everyone watching. Safe from any thread.
+        """Send audio to everyone watching. Safe from any thread.
+
+        data is whole ADTS frames for "aac", or any number of samples for
+        "pcma" and "pcmu".
 
         timestamp is when the first frame starts, on the same clock as
         send_frame(). Leave it out to follow on from the previous audio.
         """
         if self.file is not None or not self.has_audio:
-            raise RuntimeError('send_audio() needs a live stream with audio_codec="aac"')
-        audio, used = aac.parse(bytes(data))
-        if used != len(data):
-            raise ValueError("send_audio() needs whole ADTS frames")
-        step = audio.frame_duration
+            raise RuntimeError("send_audio() needs a live stream with an audio_codec")
+        if self.audio_codec == "aac":
+            audio, used = aac.parse(bytes(data))
+            if used != len(data):
+                raise ValueError("send_audio() needs whole ADTS frames")
+        else:
+            audio = g711.parse(bytes(data), self.audio_codec)
+            if not audio.frames:
+                return
         if timestamp is None:
             # Frames are evenly spaced. Only jump to the clock after a gap or
             # a large drift, so uneven calls do not make the sound stutter.
-            now = time.monotonic() - step * (len(audio.frames) - 1)
+            now = time.monotonic() - max(0, audio.duration - audio.frame_duration)
             timestamp = self._next_audio
             if timestamp is None or abs(timestamp - now) > 0.5:
                 timestamp = now
-        self._next_audio = timestamp + step * len(audio.frames)
+        self._next_audio = timestamp + audio.duration
         self._server._call(self._deliver_audio, audio, timestamp)
 
-    def _deliver_audio(self, audio: aac.AACAudio, when: float) -> None:
+    def _deliver_audio(self, audio, when: float) -> None:
         frames, audio.frames = audio.frames, []
         self.audio = audio             # remember the settings for DESCRIBE
         for session in self._viewers:

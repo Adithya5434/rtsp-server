@@ -16,6 +16,16 @@ class AACAudio:
     config: bytes                      # 2 bytes the decoder needs
     frames: list[bytes]                # without their ADTS headers
 
+    payload_type = PAYLOAD_TYPE
+    marks_frames = True                # the marker bit ends each frame
+
+    @property
+    def duration(self) -> float:
+        return len(self.frames) * self.frame_duration
+
+    def packets(self, frame: bytes, size: int) -> list[bytes]:
+        return packets(frame, size)
+
     @property
     def frame_duration(self) -> float:
         return SAMPLES_PER_FRAME / self.sample_rate

@@ -14,3 +14,5 @@ test.h264
 *.aac
 *.webm
 *.mp4
+*.al
+*.ul

@@ -1,6 +1,6 @@
 # rtsp-server
 
-A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264 and H.265 video, with AAC audio, to players such as ffplay, mpv and VLC, and has no dependencies outside the standard library.
+A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264 and H.265 video, with AAC or G.711 audio, to players such as ffplay, mpv and VLC, and has no dependencies outside the standard library.
 
 > Early version (0.x). The API may change.
 
@@ -8,7 +8,7 @@ A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server lib
 
 - Stream an H.264 or H.265 file, or send frames from your own code
 - Play, pause and seek (seeking works on files)
-- AAC audio, from a file or from your own code
+- AAC or G.711 audio, from a file or from your own code
 - RTP over UDP or over the RTSP TCP connection
 - Several streams and several viewers at once
 - Multicast for local networks (off unless you turn it on)
@@ -61,6 +61,13 @@ server.add_stream("/test", file="video.h264", audio="sound.aac")
 ffmpeg -i input.mp4 -vn -c:a aac -f adts sound.aac
 ```
 
+G.711 (the usual sound of IP cameras and phones: mono, 8000 samples a second) works too. The file name picks the law, `.al` for PCMA and `.ul` for PCMU:
+
+```
+ffmpeg -i input.mp4 -vn -ac 1 -ar 8000 -f alaw sound.al
+ffmpeg -i input.mp4 -vn -ac 1 -ar 8000 -f mulaw sound.ul
+```
+
 The video sets the length: longer audio is cut off, and shorter audio leaves silence.
 
 ## Send frames yourself
@@ -87,7 +94,9 @@ camera.send_frame(video_frame)
 camera.send_audio(aac_frames)
 ```
 
-Viewers cannot connect until both video settings and audio have arrived. If your source gives capture times, pass them as `timestamp` to both methods (seconds, on the same clock) for exact sync. [examples/live_audio.py](https://github.com/Adithya5434/rtsp-server/blob/main/examples/live_audio.py) feeds two files in as if they were live.
+For G.711 use `audio_codec="pcma"` or `"pcmu"` and pass `send_audio()` any number of raw samples.
+
+Viewers cannot connect until the video settings (and for AAC, the first audio) have arrived. If your source gives capture times, pass them as `timestamp` to both methods (seconds, on the same clock) for exact sync. [examples/live_audio.py](https://github.com/Adithya5434/rtsp-server/blob/main/examples/live_audio.py) feeds two files in as if they were live.
 
 See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/main/examples/live_stream.py) for a complete example.
 
@@ -101,7 +110,7 @@ See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/ma
 | `server.run()` | Runs until Ctrl+C |
 | `server.start()`, `server.stop()` | Runs in the background, then stops |
 | `stream.send_frame(data, timestamp=None)` | Sends one frame (streams without a file). `timestamp` is in seconds |
-| `stream.send_audio(data, timestamp=None)` | Sends AAC audio (live streams with `audio_codec="aac"`) |
+| `stream.send_audio(data, timestamp=None)` | Sends audio (live streams with `audio_codec` `"aac"`, `"pcma"` or `"pcmu"`) |
 | `stream.pause()`, `stream.resume()` | Stops and restarts sending to all viewers |
 | `stream.viewers` | Number of viewers playing |
 | `stream.remove()` | Same as `server.remove_stream()` |
@@ -149,7 +158,9 @@ ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
 - [x] H.265 video
 - [x] AAC audio from files
 - [x] Live audio (AAC)
-- [ ] Other codecs
+- [x] G.711 audio
+- [ ] Opus, L16/L24, G.722, G.726 and MP3 audio
+- [ ] MJPEG, MPEG-TS and AV1
 - [x] Multicast
 - [ ] Recording
 

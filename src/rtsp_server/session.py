@@ -30,6 +30,13 @@ class Session:
         """The viewer showed a sign of life."""
         self.last_seen = time.monotonic()
 
+    def seek(self, start: float) -> None:
+        """Jump to a time in the file, backing up to the keyframe before it."""
+        stream = self.stream
+        loops, offset = divmod(start, stream.duration)   # looped files wrap round
+        self.position = stream.keyframe_before(int(offset * stream.fps + 1e-6))
+        self.played = loops * stream.duration + self.position / stream.fps
+
     def send(self, packet: bytes) -> None:
         if self.udp:
             self.udp[0].sendto(packet, self.address)

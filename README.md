@@ -7,6 +7,7 @@ A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server lib
 ## Features
 
 - Stream an H.264 file, or send frames from your own code
+- Play, pause and seek (seeking works on files)
 - RTP over UDP or over the RTSP TCP connection
 - Several streams and several viewers at once
 
@@ -39,6 +40,8 @@ The file must be raw H.264 (Annex B), not MP4. Set `fps` to match the video. To 
 ```
 ffmpeg -i input.mp4 -an -c:v libx264 -pix_fmt yuv420p -bf 0 -g 25 -r 25 -f h264 video.h264
 ```
+
+Viewers can seek. Playback starts at the keyframe at or before the requested time, so the file's keyframe spacing (`-g` above) sets how precise that is.
 
 ## Send frames yourself
 
@@ -86,7 +89,7 @@ ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
 
 ## TODO
 
-- [ ] Seeking
+- [x] Seeking
 - [ ] RTCP sender reports
 - [x] Authentication (Digest)
 - [ ] Audio, and codecs other than H.264

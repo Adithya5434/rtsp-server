@@ -9,6 +9,7 @@ from . import auth
 from .stream import Stream
 from .player import play
 from .message import Request, Response, RTSPError, parse_request
+from .npt import parse_start
 from .sdp import build_sdp
 from .session import Session
 from .transport import parse_transport
@@ -203,7 +204,7 @@ class RTSPServer:
                 "Content-Base": request.uri.rstrip("/") + "/",
             }
             address = writer.get_extra_info("sockname")[0]
-            body = build_sdp(path, stream.sps, stream.pps, address)
+            body = build_sdp(path, stream.sps, stream.pps, address, stream.duration)
             return Response(200, headers, body)
 
         if request.method == "SETUP":
@@ -270,6 +271,19 @@ class RTSPServer:
         stream = session.stream
         if stream.sps is None:
             return Response(503)
+        # A live stream cannot seek, so its Range header is ignored
+        if stream.file is not None and "range" in request.headers:
+            try:
+                start = parse_start(request.headers["range"])
+            except ValueError:
+                return Response(457)
+            if start is not None:
+                if not stream.loop and start >= stream.duration:
+                    return Response(457)
+                if session.task:         # stop first, then start at the new place
+                    session.task.cancel()
+                    session.task = None
+                session.seek(start)
         if session.task is None or session.task.done():
             session.task = asyncio.create_task(play(session))
         session.state = "playing"

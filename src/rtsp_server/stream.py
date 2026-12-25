@@ -1,4 +1,5 @@
 import time
+from bisect import bisect_right
 from pathlib import Path
 
 from .h264 import NAL_PPS, NAL_SPS, find_parameter_sets, nal_type, split_frames, split_nals
@@ -30,6 +31,21 @@ class Stream:
             nals = split_nals(Path(file).read_bytes())
             self.sps, self.pps = find_parameter_sets(nals)
             self.frames = split_frames(nals)
+            if not self.frames:
+                raise ValueError(f"no video frames in {file}")
+        # Frame numbers where decoding can start (IDR pictures)
+        self.keyframes = [i for i, frame in enumerate(self.frames)
+                          if any(nal_type(nal) == 5 for nal in frame)]
+
+    @property
+    def duration(self) -> float | None:
+        """Length of the file in seconds; None for live streams."""
+        return None if self.file is None else len(self.frames) / self.fps
+
+    def keyframe_before(self, index: int) -> int:
+        """The last keyframe at or before this frame."""
+        found = bisect_right(self.keyframes, index)
+        return self.keyframes[found - 1] if found else 0
 
     @property
     def viewers(self) -> int:

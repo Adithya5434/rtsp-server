@@ -2,8 +2,8 @@ import time
 from bisect import bisect_right
 from pathlib import Path
 
-from . import aac, g711, h264, h265
-from .h264 import split_nals
+from .codecs import aac, g711, h264, h265
+from .codecs.h264 import split_nals
 
 FORMATS = {"h264": h264, "h265": h265}
 EXTENSIONS = {".h264": "h264", ".264": "h264",

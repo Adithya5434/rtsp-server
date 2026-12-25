@@ -8,8 +8,9 @@ import sys
 import time
 from pathlib import Path
 
-from rtsp_server import RTSPServer, aac
-from rtsp_server.h264 import split_frames, split_nals
+from rtsp_server import RTSPServer
+from rtsp_server.codecs import aac
+from rtsp_server.codecs.h264 import split_frames, split_nals
 
 logging.basicConfig(level=logging.INFO)
 video_file, audio_file = sys.argv[1], sys.argv[2]

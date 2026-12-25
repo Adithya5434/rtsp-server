@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 from rtsp_server import RTSPServer
-from rtsp_server.h264 import split_frames, split_nals
+from rtsp_server.codecs.h264 import split_frames, split_nals
 
 logging.basicConfig(level=logging.INFO)
 frames = split_frames(split_nals(Path("test.h264").read_bytes()))

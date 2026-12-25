@@ -8,6 +8,7 @@ A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server lib
 
 - Stream an H.264 or H.265 file, or send frames from your own code
 - Play, pause and seek (seeking works on files)
+- AAC audio alongside a video file
 - RTP over UDP or over the RTSP TCP connection
 - Several streams and several viewers at once
 
@@ -49,6 +50,18 @@ ffmpeg -i input.mp4 -an -c:v libx265 -pix_fmt yuv420p -x265-params bframes=0:key
 
 Viewers can seek. Playback starts at the keyframe at or before the requested time, so the file's keyframe spacing (`-g` above) sets how precise that is.
 
+To add sound, give an AAC file (ADTS form, `.aac`) as well:
+
+```python
+server.add_stream("/test", file="video.h264", audio="sound.aac")
+```
+
+```
+ffmpeg -i input.mp4 -vn -c:a aac -f adts sound.aac
+```
+
+The video sets the length: longer audio is cut off, and shorter audio leaves silence.
+
 ## Send frames yourself
 
 ```python
@@ -71,7 +84,7 @@ See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/ma
 | Call | What it does |
 |---|---|
 | `RTSPServer(host="127.0.0.1", port=8554, session_timeout=60, username=None, password=None)` | Creates a server |
-| `server.add_stream(path, file=None, codec=None, loop=True, fps=25)` | Adds a stream and returns it. Without `file`, give `codec="h264"` or `"h265"` |
+| `server.add_stream(path, file=None, codec=None, loop=True, fps=25, audio=None)` | Adds a stream and returns it. Without `file`, give `codec="h264"` or `"h265"` |
 | `server.remove_stream(path)` | Removes a stream and disconnects its viewers |
 | `server.run()` | Runs until Ctrl+C |
 | `server.start()`, `server.stop()` | Runs in the background, then stops |
@@ -99,7 +112,8 @@ ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
 - [x] RTCP sender reports
 - [x] Authentication (Digest)
 - [x] H.265 video
-- [ ] Audio, and other codecs
+- [x] AAC audio from files
+- [ ] Live audio, and other codecs
 - [ ] Recording and multicast
 
 ## License

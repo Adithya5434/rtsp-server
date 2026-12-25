@@ -1,5 +1,5 @@
-def build_sdp(name: str, codec_lines: list[str], address: str,
-              duration: float | None = None) -> bytes:
+def build_sdp(name: str, video_lines: list[str], address: str,
+              duration: float | None = None, audio_lines: list[str] | None = None) -> bytes:
     lines = [
         "v=0",                        # SDP version
         f"o=- 0 0 IN IP4 {address}",   # who created it
@@ -9,8 +9,10 @@ def build_sdp(name: str, codec_lines: list[str], address: str,
         "a=control:*",                # URL for the whole stream
         # a length tells the player it may seek; live streams have none
         *([f"a=range:npt=0-{duration:.3f}"] if duration else []),
-        "m=video 0 RTP/AVP 96",       # one video track, format number 96
-        *codec_lines,                 # which codec, and its settings
+        "m=video 0 RTP/AVP 96",       # the video track, format number 96
+        *video_lines,                 # which codec, and its settings
         "a=control:trackID=0",        # URL of this track
     ]
+    if audio_lines:
+        lines += ["m=audio 0 RTP/AVP 97", *audio_lines, "a=control:trackID=1"]
     return ("\r\n".join(lines) + "\r\n").encode()

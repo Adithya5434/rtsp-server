@@ -29,7 +29,7 @@ def check(header: str, method: str, uri: str, nonce: str,
         return False
     params = {name.lower(): quoted or plain for name, quoted, plain in _PARAMETER.findall(rest)}
     # VLC signs the stream's address even when it asks for a track inside it
-    stream = uri.rstrip("/").removesuffix("/trackID=0")
+    stream = re.sub(r"/trackID=\d+$", "", uri.rstrip("/"))
     signed = params.get("uri")
     if (params.get("username") != username or params.get("nonce") != nonce
             or signed not in (uri, stream, stream + "/")):

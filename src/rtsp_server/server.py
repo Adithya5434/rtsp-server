@@ -1,17 +1,19 @@
 import asyncio
 import logging
+import re
 import threading
 import time
 from concurrent.futures import Future
 from urllib.parse import urlsplit
 
-from . import auth
+from . import aac, auth
 from .stream import Stream
 from .player import play
 from .message import Request, Response, RTSPError, parse_request
 from .npt import parse_start
 from .sdp import build_sdp
-from .session import Session
+from .rtp import RTPSender
+from .session import AUDIO, VIDEO, Session, Track
 from .transport import parse_transport
 from .udp import open_udp
 
@@ -130,11 +132,12 @@ class RTSPServer:
             log.info("disconnected %s", peer)
 
 
-    def add_stream(self, path: str, file: str | None = None, codec: str | None = None, loop: bool = True, fps: float = 25) -> Stream:
+    def add_stream(self, path: str, file: str | None = None, codec: str | None = None, loop: bool = True, fps: float = 25,
+                   audio: str | None = None) -> Stream:
         path = "/" + path.strip("/")
         if path in self.streams:
             raise ValueError(f"stream already exists: {path}")
-        stream = Stream(path, file, codec, loop, fps, server=self)
+        stream = Stream(path, file, codec, loop, fps, server=self, audio=audio)
         self.streams[path] = stream
         return stream
 
@@ -204,7 +207,8 @@ class RTSPServer:
                 "Content-Base": request.uri.rstrip("/") + "/",
             }
             address = writer.get_extra_info("sockname")[0]
-            body = build_sdp(path, stream.format.sdp_lines(stream.parameter_sets), address, stream.duration)
+            body = build_sdp(path, stream.format.sdp_lines(stream.parameter_sets), address, stream.duration,
+                             stream.audio.sdp_lines() if stream.audio else None)
             return Response(200, headers, body)
 
         if request.method == "SETUP":
@@ -222,32 +226,46 @@ class RTSPServer:
     async def _setup(self, request: Request, writer: asyncio.StreamWriter) -> Response:
         path, _, track = urlsplit(request.uri).path.strip("/").rpartition("/")
         stream = self.streams.get("/" + path)
-        if stream is None or track != "trackID=0":
+        numbers = {"trackID=0": VIDEO}
+        if stream and stream.audio:
+            numbers["trackID=1"] = AUDIO
+        if stream is None or track not in numbers:
             return Response(404)
-        if "session" in request.headers:    # we don't support changing a session
-            return Response(455)
+        number = numbers[track]
+        session = None
+        if "session" in request.headers:    # adding the second track
+            session = self._find_session(request)
+            if session is None or session.writer is not writer or session.stream is not stream:
+                return Response(454)
+            if number in session.tracks or session.state != "ready":
+                return Response(455)        # changing a track is not supported
         choice = parse_transport(request.headers.get("transport", ""))
         if choice is None:
             return Response(461)
 
         kind, first, second = choice
-        session = Session(stream, writer)
+        if number == AUDIO:
+            media = Track(writer, RTPSender(aac.PAYLOAD_TYPE, stream.audio.sample_rate))
+        else:
+            media = Track(writer, RTPSender())
+        session = session or Session(stream, writer)
         if kind == "tcp":
-            session.channels = (first, second)
+            media.channels = (first, second)
             transport = f"RTP/AVP/TCP;unicast;interleaved={first}-{second}"
         else:
             # Always send to the viewer's own IP, never to an address it names
             viewer_ip = writer.get_extra_info("peername")[0]
             our_ip = writer.get_extra_info("sockname")[0]
             try:
-                session.udp, port = await open_udp(our_ip, viewer_ip, session.touch)
+                media.udp, port = await open_udp(our_ip, viewer_ip, session.touch)
             except OSError:
                 return Response(500)
-            session.address = (viewer_ip, first)
-            session.rtcp_address = (viewer_ip, second)
+            media.address = (viewer_ip, first)
+            media.rtcp_address = (viewer_ip, second)
             transport = (f"RTP/AVP;unicast;client_port={first}-{second};"
                          f"server_port={port}-{port + 1}")
 
+        session.tracks[number] = media
         self.sessions[session.id] = session
         return Response(200, {
             "Transport": transport,
@@ -289,14 +307,17 @@ class RTSPServer:
             session.task = asyncio.create_task(play(session))
         session.state = "playing"
 
-        base = request.uri.rstrip("/").removesuffix("/trackID=0")
+        base = re.sub(r"/trackID=\d+$", "", request.uri.rstrip("/"))
         headers = {"Session": session.id}
-        info = f"url={base}/trackID=0;seq={session.rtp.sequence}"
         # Must not go back when the file loops, or the player freezes after PAUSE
         headers["Range"] = f"npt={session.played:.3f}-"
-        if stream.file is not None:
-            info += f";rtptime={session.timestamp & 0xFFFFFFFF}"
-        headers["RTP-Info"] = info
+        info = []                      # where each track's numbering starts
+        for number, track in sorted(session.tracks.items()):
+            entry = f"url={base}/trackID={number};seq={track.rtp.sequence}"
+            if stream.file is not None:
+                entry += f";rtptime={track.timestamp(session.clock)}"
+            info.append(entry)
+        headers["RTP-Info"] = ",".join(info)
         return Response(200, headers)
 
     def _pause(self, request: Request) -> Response:

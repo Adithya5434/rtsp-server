@@ -2,7 +2,7 @@ import time
 from bisect import bisect_right
 from pathlib import Path
 
-from . import h264, h265
+from . import aac, h264, h265
 from .h264 import split_nals
 
 FORMATS = {"h264": h264, "h265": h265}
@@ -12,7 +12,9 @@ EXTENSIONS = {".h264": "h264", ".264": "h264",
 
 class Stream:
     def __init__(self, path: str, file: str | None = None, codec: str | None = None,
-                 loop: bool = True, fps: float = 25, server=None):
+                 loop: bool = True, fps: float = 25, server=None, audio: str | None = None):
+        if audio is not None and file is None:
+            raise ValueError("audio needs a video file; live audio is not supported yet")
         if file is not None:
             if not Path(file).is_file():
                 raise FileNotFoundError(file)
@@ -22,6 +24,7 @@ class Stream:
 
         self.path = path
         self.file = file
+        self.audio = None if audio is None else aac.load(audio)
         self.codec = codec
         self.format = FORMATS[codec]   # the h264 or h265 module
         self.loop = loop

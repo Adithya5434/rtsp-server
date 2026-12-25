@@ -2,7 +2,7 @@
 
 A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264 video to players such as ffplay and VLC, and has no dependencies outside the standard library.
 
-> Early version (0.1). It is not on PyPI yet, and the API may change.
+> Early version (0.1). The API may change.
 
 ## Features
 
@@ -15,9 +15,7 @@ A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server lib
 Python 3.10 or newer is needed.
 
 ```
-git clone https://github.com/Adithya5434/rtsp-server.git
-cd rtsp-server
-pip install .
+pip install rtsp-server
 ```
 
 ## Stream a file
@@ -57,7 +55,7 @@ server.stop()
 
 Frames must already be encoded as H.264 (raw images will not work), with start codes and without B-frames. A new viewer waits for the next keyframe, so send one every second or two, with SPS and PPS before the first. Viewers cannot connect until SPS and PPS have arrived.
 
-See [examples/live_stream.py](examples/live_stream.py) for a complete example.
+See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/main/examples/live_stream.py) for a complete example.
 
 ## API
 
@@ -96,4 +94,4 @@ ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](https://github.com/Adithya5434/rtsp-server/blob/main/LICENSE).

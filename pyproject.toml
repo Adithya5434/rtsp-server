@@ -1,0 +1,12 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rtsp-server"
+version = "0.1.0"
+description = "RTSP 1.0 (RFC 2326) server library"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = []

@@ -1,0 +1,10 @@
+.venv/
+dist/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+test.h264
+.tldr
+.vscode/
+*.egg-info/

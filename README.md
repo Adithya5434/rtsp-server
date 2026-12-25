@@ -1,8 +1,8 @@
 # rtsp-server
 
-A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264 and H.265 video to players such as ffplay and VLC, and has no dependencies outside the standard library.
+A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264 and H.265 video, with AAC audio, to players such as ffplay, mpv and VLC, and has no dependencies outside the standard library.
 
-> Early version (0.1). The API may change.
+> Early version (0.x). The API may change.
 
 ## Features
 
@@ -36,7 +36,7 @@ Then play it:
 ffplay rtsp://127.0.0.1:8554/test
 ```
 
-The file must be raw H.264 (`.h264`) or H.265 (`.h265`, `.hevc`) in Annex B form, not MP4. Set `fps` to match the video. To convert a video with ffmpeg:
+The file must be raw H.264 (`.h264`) or H.265 (`.h265`, `.hevc`) in Annex B form, not MP4. Set `fps` to match the video exactly, or sound and picture drift apart (for 29.97 use `fps=30000/1001`). To convert a video with ffmpeg:
 
 ```
 ffmpeg -i input.mp4 -an -c:v libx264 -pix_fmt yuv420p -bf 0 -g 25 -r 25 -f h264 video.h264
@@ -48,7 +48,7 @@ For H.265:
 ffmpeg -i input.mp4 -an -c:v libx265 -pix_fmt yuv420p -x265-params bframes=0:keyint=25 -r 25 -f hevc video.h265
 ```
 
-Viewers can seek. Playback starts at the keyframe at or before the requested time, so the file's keyframe spacing (`-g` above) sets how precise that is.
+Viewers can seek in files, but not in live streams. Playback starts at the keyframe at or before the requested time, so the file's keyframe spacing (`-g` above) sets how precise that is.
 
 To add sound, give an AAC file (ADTS form, `.aac`) as well:
 
@@ -105,6 +105,8 @@ See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/ma
 | `stream.viewers` | Number of viewers playing |
 | `stream.remove()` | Same as `server.remove_stream()` |
 
+
+## Password
 
 Without a password, anyone who can reach the port can watch. To require one (Digest authentication):
 

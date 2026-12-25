@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rtsp-server"
-version = "0.2.0"
+version = "0.3.0"
 description = "RTSP 1.0 (RFC 2326) server library"
 readme = "README.md"
 license = "MIT"

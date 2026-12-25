@@ -8,3 +8,9 @@ test.h264
 .tldr
 .vscode/
 *.egg-info/
+# local media
+*.h264
+*.h265
+*.aac
+*.webm
+*.mp4

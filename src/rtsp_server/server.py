@@ -5,6 +5,7 @@ import time
 from concurrent.futures import Future
 from urllib.parse import urlsplit
 
+from . import auth
 from .stream import Stream
 from .player import play
 from .message import Request, Response, RTSPError, parse_request
@@ -36,7 +37,13 @@ async def read_request(reader: asyncio.StreamReader, on_binary=None) -> Request:
 
 class RTSPServer:
     def __init__(self, host: str = "127.0.0.1", port: int = 8554,
-                 session_timeout: int = 60):
+                 session_timeout: int = 60,
+                 username: str | None = None, password: str | None = None):
+        if (username is None) != (password is None):
+            raise ValueError("give both username and password, or neither")
+        self.username = username
+        self.password = password
+        self._nonces = {}              # one random value per connection
         self.host = host
         self.port = port
         self.session_timeout = session_timeout
@@ -96,6 +103,7 @@ class RTSPServer:
         peer = writer.get_extra_info("peername")
         log.info("connected %s", peer)
         self._writers.add(writer)
+        self._nonces[writer] = auth.new_nonce()
         try:
             while True:
                 try:
@@ -116,6 +124,7 @@ class RTSPServer:
                 if session.writer is writer:
                     self._end_session(session)
             self._writers.discard(writer)
+            del self._nonces[writer]
             writer.close()
             log.info("disconnected %s", peer)
 
@@ -166,6 +175,13 @@ class RTSPServer:
                     self._end_session(session)
 
     async def _handle_request(self, request: Request, writer: asyncio.StreamWriter) -> Response:
+        # OPTIONS only lists methods, so it needs no password
+        if self.password is not None and request.method != "OPTIONS":
+            nonce = self._nonces[writer]
+            if not auth.check(request.headers.get("authorization", ""), request.method,
+                              request.uri, nonce, self.username, self.password):
+                return Response(401, {"WWW-Authenticate": auth.challenge(nonce)})
+
         session = self._find_session(request)    # also marks it as alive
         if request.method == "OPTIONS":
             return Response(200, {"Public": "OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, GET_PARAMETER"})

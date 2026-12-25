@@ -63,7 +63,7 @@ See [examples/live_stream.py](examples/live_stream.py) for a complete example.
 
 | Call | What it does |
 |---|---|
-| `RTSPServer(host="127.0.0.1", port=8554, session_timeout=60)` | Creates a server |
+| `RTSPServer(host="127.0.0.1", port=8554, session_timeout=60, username=None, password=None)` | Creates a server |
 | `server.add_stream(path, file=None, codec=None, loop=True, fps=25)` | Adds a stream and returns it. Without `file`, give `codec="h264"` |
 | `server.remove_stream(path)` | Removes a stream and disconnects its viewers |
 | `server.run()` | Runs until Ctrl+C |
@@ -74,13 +74,23 @@ See [examples/live_stream.py](examples/live_stream.py) for a complete example.
 | `stream.remove()` | Same as `server.remove_stream()` |
 
 
-**There is no password or encryption.** Anyone who can reach the port can watch, so do not expose it to the internet.
+Without a password, anyone who can reach the port can watch. To require one (Digest authentication):
+
+```python
+server = RTSPServer(host="0.0.0.0", username="admin", password="choose-your-own")
+```
+
+```
+ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
+```
+
+**The video is not encrypted**, so do not expose the server to the internet.
 
 ## TODO
 
 - [ ] Seeking
 - [ ] RTCP sender reports
-- [ ] Authentication
+- [x] Authentication (Digest)
 - [ ] Audio, and codecs other than H.264
 - [ ] Recording and multicast
 

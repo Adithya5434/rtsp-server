@@ -1,18 +1,47 @@
 import asyncio
 import secrets
-from dataclasses import dataclass, field 
+import struct
+import time
+from dataclasses import dataclass, field
 
-from .stream import Stream
 from .rtp import RTPSender
+from .stream import Stream
 
-@dataclass
+
+@dataclass(eq=False)                  # eq=False lets a session be stored in a set
 class Session:
     stream: Stream
-    channels: tuple[int, int]
-    writer: asyncio.StreamWriter      # where the video will go
+    writer: asyncio.StreamWriter      # the viewer's RTSP connection
+    channels: tuple[int, int] | None = None    # set for TCP
+    udp: tuple | None = None                   # set for UDP: (rtp, rtcp) sockets
+    address: tuple[str, int] | None = None     # set for UDP: where to send video
     id: str = field(default_factory=lambda: secrets.token_hex(8))
     state: str = "ready"
     rtp: RTPSender = field(default_factory=RTPSender)
     timestamp: int = field(default_factory=lambda: secrets.randbits(32))
     position: int = 0
     task: asyncio.Task | None = None
+    queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=50))
+    need_keyframe: bool = True
+    last_seen: float = field(default_factory=time.monotonic)
+
+    def touch(self) -> None:
+        """The viewer showed a sign of life."""
+        self.last_seen = time.monotonic()
+
+    def send(self, packet: bytes) -> None:
+        if self.udp:
+            self.udp[0].sendto(packet, self.address)
+        else:
+            prefix = struct.pack("!cBH", b"$", self.channels[0], len(packet))
+            self.writer.write(prefix + packet)
+
+    async def flush(self) -> None:
+        if not self.udp:
+            await self.writer.drain()
+
+    def close(self) -> None:
+        if self.task:
+            self.task.cancel()
+        for transport in self.udp or ():
+            transport.close()

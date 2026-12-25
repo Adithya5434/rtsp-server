@@ -1,0 +1,49 @@
+import asyncio
+import socket
+
+
+class _Receiver(asyncio.DatagramProtocol):
+    """Listens for the viewer's RTCP reports, which show it is still alive."""
+
+    def __init__(self, viewer_ip: str, on_data):
+        self.viewer_ip = viewer_ip
+        self.on_data = on_data
+
+    def datagram_received(self, data, addr):
+        if addr[0] == self.viewer_ip:
+            self.on_data()
+
+    def error_received(self, exc):
+        pass                       # e.g. the viewer closed its port
+
+
+def _bind_pair(host: str) -> tuple[socket.socket, socket.socket, int]:
+    """RTP uses an even port and RTCP the next one."""
+    for _ in range(50):
+        rtp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        rtcp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            rtp.bind((host, 0))
+            port = rtp.getsockname()[1]
+            if port % 2 == 0:
+                rtcp.bind((host, port + 1))
+                return rtp, rtcp, port
+        except OSError:
+            pass
+        rtp.close()
+        rtcp.close()
+    raise OSError("no free UDP port pair")
+
+
+async def open_udp(host: str, viewer_ip: str, on_data):
+    """Open our two UDP ports. Returns ((rtp, rtcp) transports, first port)."""
+    rtp, rtcp, port = _bind_pair(host)
+    loop = asyncio.get_running_loop()
+    transports = []
+    for sock in (rtp, rtcp):
+        sock.setblocking(False)
+        transport, _ = await loop.create_datagram_endpoint(
+            lambda: _Receiver(viewer_ip, on_data), sock=sock
+        )
+        transports.append(transport)
+    return tuple(transports), port

@@ -1,35 +1,59 @@
 import asyncio
-import struct
 
 from .rtp import fragment
 from .session import Session
 
 
-def send_frame(session: Session, frame: list[bytes]) -> None:
+def send_frame(session: Session, frame: list[bytes], timestamp: int) -> None:
     payloads = [piece for nal in frame for piece in fragment(nal)]
     for i, payload in enumerate(payloads):
         marker = i == len(payloads) - 1
-        packet = session.rtp.packet(payload, session.timestamp, marker)
-        prefix = struct.pack("!cBH", b"$", session.channels[0], len(packet))
-        session.writer.write(prefix + packet)
+        session.send(session.rtp.packet(payload, timestamp, marker))
 
 
 async def play(session: Session) -> None:
     stream = session.stream
-    loop = asyncio.get_running_loop()
-    next_time = loop.time()
+    session.need_keyframe = True
+    while not session.queue.empty():          # drop old live frames
+        session.queue.get_nowait()
+    stream._viewers.add(session)
     try:
-        while True:
-            if session.position >= len(stream.frames):
-                if not stream.loop:
-                    break
-                session.position = 0
-            if not stream.paused:
-                send_frame(session, stream.frames[session.position])
-                session.position += 1
-                await session.writer.drain()
-            session.timestamp += round(90000 / stream.fps)
-            next_time += 1 / stream.fps
-            await asyncio.sleep(max(0, next_time - loop.time()))
+        if stream.file is None:
+            await _play_live(session)
+        else:
+            await _play_file(session)
     except ConnectionError:
         pass
+    finally:
+        stream._viewers.discard(session)
+
+
+async def _play_live(session: Session) -> None:
+    """Send frames as send_frame() delivers them."""
+    while True:
+        frame, when = await session.queue.get()
+        send_frame(session, frame, session.timestamp + int(when * 90000))
+        await session.flush()
+
+
+async def _play_file(session: Session) -> None:
+    """Send the file's frames at a steady rate."""
+    stream = session.stream
+    loop = asyncio.get_running_loop()
+    next_time = loop.time()
+    while True:
+        if session.position >= len(stream.frames):
+            if not stream.loop:
+                session.position = 0
+                session.state = "ready"
+                return
+            session.position = 0
+        if stream.paused:
+            session.touch()           # our silence, not the viewer's
+        else:
+            send_frame(session, stream.frames[session.position], session.timestamp)
+            session.position += 1
+            await session.flush()
+        session.timestamp += round(90000 / stream.fps)
+        next_time += 1 / stream.fps
+        await asyncio.sleep(max(0, next_time - loop.time()))

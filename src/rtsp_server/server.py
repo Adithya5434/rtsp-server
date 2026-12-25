@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import threading
+import time
 from concurrent.futures import Future
 from urllib.parse import urlsplit
 
@@ -9,17 +10,20 @@ from .player import play
 from .message import Request, Response, RTSPError, parse_request
 from .sdp import build_sdp
 from .session import Session
-from .transport import parse_interleaved
+from .transport import parse_transport
+from .udp import open_udp
 
 log = logging.getLogger(__name__)
 MAX_BODY = 64 * 1024
 
 
-async def read_request(reader: asyncio.StreamReader) -> Request:
+async def read_request(reader: asyncio.StreamReader, on_binary=None) -> Request:
     # Skip "$" binary frames (the viewer's RTCP reports) before a text request
     while (first := await reader.readexactly(1)) == b"$":
         header = await reader.readexactly(3)
         await reader.readexactly(int.from_bytes(header[1:], "big"))
+        if on_binary:
+            on_binary()
     head = first + await reader.readuntil(b"\r\n\r\n")
     request = parse_request(head)
     length = request.content_length
@@ -31,9 +35,11 @@ async def read_request(reader: asyncio.StreamReader) -> Request:
 
 
 class RTSPServer:
-    def __init__(self, host: str = "127.0.0.1" , port: int = 8554):
+    def __init__(self, host: str = "127.0.0.1", port: int = 8554,
+                 session_timeout: int = 60):
         self.host = host
         self.port = port
+        self.session_timeout = session_timeout
         self._loop = None
         self._thread = None
         self._writers = set()
@@ -75,9 +81,13 @@ class RTSPServer:
         self._loop = asyncio.get_running_loop()
         log.info("listening on rtsp://%s:%d", self.host, self.port)
         started.set_result(None)
+        reaper = asyncio.create_task(self._expire_sessions())
         async with server:
             await self._stopping.wait()
             self._loop = None
+            reaper.cancel()
+            for session in list(self.sessions.values()):
+                self._end_session(session)
             for writer in list(self._writers):
                 writer.close()
 
@@ -89,17 +99,17 @@ class RTSPServer:
         try:
             while True:
                 try:
-                    request = await read_request(reader)
+                    request = await read_request(reader, lambda: self._touch_connection(writer))
                 except RTSPError as error:
                     writer.write(Response(error.status).to_bytes())
                     break
                 log.info("%s %s", request.method, request.uri)
-                response = self._handle_request(request, writer)
+                response = await self._handle_request(request, writer)
                 if "cseq" in request.headers:
                     response.headers["CSeq"] = request.headers["cseq"]
                 writer.write(response.to_bytes())
                 await writer.drain()
-        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, OSError):
             pass                   # client left
         finally:
             for session in list(self.sessions.values()):
@@ -114,25 +124,63 @@ class RTSPServer:
         path = "/" + path.strip("/")
         if path in self.streams:
             raise ValueError(f"stream already exists: {path}")
-        stream = Stream(path, file, codec, loop, fps)
+        stream = Stream(path, file, codec, loop, fps, server=self)
         self.streams[path] = stream
         return stream
 
     def remove_stream(self, path: str) -> None:
         path = "/" + path.strip("/")
-        self.streams.pop(path, None)
+        stream = self.streams.pop(path, None)
+        if stream:
+            self._call(self._drop_viewers, stream)
 
+    def _call(self, function, *args) -> None:
+        """Run a function on the server's thread."""
+        loop = self._loop
+        if loop is None:               # not running: nothing to collide with
+            function(*args)
+            return
+        try:
+            loop.call_soon_threadsafe(function, *args)
+        except RuntimeError:
+            pass                       # the server has just stopped
 
+    def _drop_viewers(self, stream: Stream) -> None:
+        for session in list(self.sessions.values()):
+            if session.stream is stream:
+                self._end_session(session)
+                session.writer.close()
 
-    def _handle_request(self, request: Request, writer: asyncio.StreamWriter) -> Response:
+    def _touch_connection(self, writer: asyncio.StreamWriter) -> None:
+        for session in self.sessions.values():
+            if session.writer is writer:
+                session.touch()
+
+    async def _expire_sessions(self) -> None:
+        while True:
+            await asyncio.sleep(min(self.session_timeout / 2, 5))
+            now = time.monotonic()
+            for session in list(self.sessions.values()):
+                if now - session.last_seen > self.session_timeout:
+                    log.info("session %s timed out", session.id)
+                    self._end_session(session)
+
+    async def _handle_request(self, request: Request, writer: asyncio.StreamWriter) -> Response:
+        session = self._find_session(request)    # also marks it as alive
         if request.method == "OPTIONS":
-            return Response(200, {"Public": "OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN"})
+            return Response(200, {"Public": "OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, GET_PARAMETER"})
+        if request.method == "GET_PARAMETER":    # used by viewers as a keep-alive
+            if request.body:
+                return Response(451)
+            if "session" not in request.headers:
+                return Response(200)
+            return Response(200, {"Session": session.id}) if session else Response(454)
         if request.method == "DESCRIBE":
             path = "/" + urlsplit(request.uri).path.strip("/")
             stream = self.streams.get(path)
             if stream is None:
                 return Response(404)
-            if stream.sps is None:
+            if stream.sps is None or stream.pps is None:
                 return Response(503)
             headers = {
                 "Content-Type": "application/sdp",
@@ -143,7 +191,7 @@ class RTSPServer:
             return Response(200, headers, body)
 
         if request.method == "SETUP":
-            return self._setup(request, writer)
+            return await self._setup(request, writer)
         if request.method == "PLAY":
             return self._play(request)
         if request.method == "PAUSE":
@@ -154,50 +202,72 @@ class RTSPServer:
         return Response(501)
 
 
-    def _setup(self, request: Request, writer: asyncio.StreamWriter) -> Response:
+    async def _setup(self, request: Request, writer: asyncio.StreamWriter) -> Response:
         path, _, track = urlsplit(request.uri).path.strip("/").rpartition("/")
         stream = self.streams.get("/" + path)
         if stream is None or track != "trackID=0":
             return Response(404)
         if "session" in request.headers:    # we don't support changing a session
             return Response(455)
-        channels = parse_interleaved(request.headers.get("transport", ""))
-        if channels is None:
+        choice = parse_transport(request.headers.get("transport", ""))
+        if choice is None:
             return Response(461)
 
-        session = Session(stream, channels, writer)
+        kind, first, second = choice
+        session = Session(stream, writer)
+        if kind == "tcp":
+            session.channels = (first, second)
+            transport = f"RTP/AVP/TCP;unicast;interleaved={first}-{second}"
+        else:
+            # Always send to the viewer's own IP, never to an address it names
+            viewer_ip = writer.get_extra_info("peername")[0]
+            our_ip = writer.get_extra_info("sockname")[0]
+            try:
+                session.udp, port = await open_udp(our_ip, viewer_ip, session.touch)
+            except OSError:
+                return Response(500)
+            session.address = (viewer_ip, first)
+            transport = (f"RTP/AVP;unicast;client_port={first}-{second};"
+                         f"server_port={port}-{port + 1}")
+
         self.sessions[session.id] = session
         return Response(200, {
-            "Transport": f"RTP/AVP/TCP;unicast;interleaved={channels[0]}-{channels[1]}",
-            "Session": session.id,
+            "Transport": transport,
+            "Session": f"{session.id};timeout={self.session_timeout}",
         })
 
     def _find_session(self, request: Request) -> Session | None:
         session_id = request.headers.get("session", "").split(";")[0]
-        return self.sessions.get(session_id)
+        session = self.sessions.get(session_id)
+        if session:
+            session.touch()
+        return session
 
     def _end_session(self, session: Session) -> None:
-        if session.task:
-            session.task.cancel()      # stop sending video
+        session.close()                # stop sending, close UDP sockets
         self.sessions.pop(session.id, None)
 
     def _play(self, request: Request) -> Response:
         session = self._find_session(request)
         if session is None:
             return Response(454)
-        if not session.stream.frames:
+        stream = session.stream
+        if stream.sps is None:
             return Response(503)
         if session.task is None or session.task.done():
             session.task = asyncio.create_task(play(session))
         session.state = "playing"
 
         base = request.uri.rstrip("/").removesuffix("/trackID=0")
-        return Response(200, {
-            "Session": session.id,
-            "Range": f"npt={session.position / session.stream.fps:.3f}-",
-            "RTP-Info": f"url={base}/trackID=0;seq={session.rtp.sequence};"
-                        f"rtptime={session.timestamp & 0xFFFFFFFF}",
-        })
+        headers = {"Session": session.id}
+        info = f"url={base}/trackID=0;seq={session.rtp.sequence}"
+        if stream.file is None:
+            headers["Range"] = "npt=now-"
+        else:
+            headers["Range"] = f"npt={session.position / stream.fps:.3f}-"
+            info += f";rtptime={session.timestamp & 0xFFFFFFFF}"
+        headers["RTP-Info"] = info
+        return Response(200, headers)
 
     def _pause(self, request: Request) -> Response:
         session = self._find_session(request)

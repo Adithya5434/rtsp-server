@@ -1,16 +1,29 @@
-def parse_interleaved(header: str) -> tuple[int, int] | None:
+def _pair(value: str, low: int, high: int) -> tuple[int, int] | None:
+    """Turn "0-1" into (0, 1), or None if it is not valid."""
+    first, _, second = value.partition("-")
+    try:
+        numbers = int(first), int(second) if second else int(first) + 1
+    except ValueError:
+        return None
+    return numbers if all(low <= n <= high for n in numbers) else None
+
+
+def parse_transport(header: str) -> tuple[str, int, int] | None:
+    """Pick the first option we support: ("tcp", ch1, ch2) or ("udp", port1, port2)."""
     for option in header.split(","):
         parts = option.strip().split(";")
-        if parts[0].upper() != "RTP/AVP/TCP":
-            continue
+        protocol = parts[0].upper()
+        params = {}
         for part in parts[1:]:
             name, _, value = part.partition("=")
-            if name == "interleaved":
-                first, _, second = value.partition("-")
-                try:
-                    channels = int(first), int(second)
-                except ValueError:
-                    return None
-                return channels if all(0 <= c <= 255 for c in channels) else None
-        return 0, 1
+            params[name.strip().lower()] = value
+
+        if protocol == "RTP/AVP/TCP":
+            channels = _pair(params.get("interleaved", "0-1"), 0, 255)
+            if channels:
+                return ("tcp", *channels)
+        elif protocol in ("RTP/AVP", "RTP/AVP/UDP") and "multicast" not in params:
+            ports = _pair(params.get("client_port", ""), 1, 65535)
+            if ports:
+                return ("udp", *ports)
     return None

@@ -1,12 +1,12 @@
 # rtsp-server
 
-A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264 video to players such as ffplay and VLC, and has no dependencies outside the standard library.
+A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264 and H.265 video to players such as ffplay and VLC, and has no dependencies outside the standard library.
 
 > Early version (0.1). The API may change.
 
 ## Features
 
-- Stream an H.264 file, or send frames from your own code
+- Stream an H.264 or H.265 file, or send frames from your own code
 - Play, pause and seek (seeking works on files)
 - RTP over UDP or over the RTSP TCP connection
 - Several streams and several viewers at once
@@ -35,10 +35,16 @@ Then play it:
 ffplay rtsp://127.0.0.1:8554/test
 ```
 
-The file must be raw H.264 (Annex B), not MP4. Set `fps` to match the video. To convert a video with ffmpeg:
+The file must be raw H.264 (`.h264`) or H.265 (`.h265`, `.hevc`) in Annex B form, not MP4. Set `fps` to match the video. To convert a video with ffmpeg:
 
 ```
 ffmpeg -i input.mp4 -an -c:v libx264 -pix_fmt yuv420p -bf 0 -g 25 -r 25 -f h264 video.h264
+```
+
+For H.265:
+
+```
+ffmpeg -i input.mp4 -an -c:v libx265 -pix_fmt yuv420p -x265-params bframes=0:keyint=25 -r 25 -f hevc video.h265
 ```
 
 Viewers can seek. Playback starts at the keyframe at or before the requested time, so the file's keyframe spacing (`-g` above) sets how precise that is.
@@ -51,12 +57,12 @@ camera = server.add_stream("/cam", codec="h264")
 server.start()                 # runs in the background
 
 for frame in my_frames():      # your own source
-    camera.send_frame(frame)   # one encoded H.264 frame, as bytes
+    camera.send_frame(frame)   # one encoded frame, as bytes
 
 server.stop()
 ```
 
-Frames must already be encoded as H.264 (raw images will not work), with start codes and without B-frames. A new viewer waits for the next keyframe, so send one every second or two, with SPS and PPS before the first. Viewers cannot connect until SPS and PPS have arrived.
+Frames must already be encoded in the stream's codec, `h264` or `h265` (raw images will not work), with start codes and without B-frames. A new viewer waits for the next keyframe, so send one every second or two, with the parameter sets (SPS and PPS, plus VPS for H.265) before the first. Viewers cannot connect until these have arrived.
 
 See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/main/examples/live_stream.py) for a complete example.
 
@@ -65,7 +71,7 @@ See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/ma
 | Call | What it does |
 |---|---|
 | `RTSPServer(host="127.0.0.1", port=8554, session_timeout=60, username=None, password=None)` | Creates a server |
-| `server.add_stream(path, file=None, codec=None, loop=True, fps=25)` | Adds a stream and returns it. Without `file`, give `codec="h264"` |
+| `server.add_stream(path, file=None, codec=None, loop=True, fps=25)` | Adds a stream and returns it. Without `file`, give `codec="h264"` or `"h265"` |
 | `server.remove_stream(path)` | Removes a stream and disconnects its viewers |
 | `server.run()` | Runs until Ctrl+C |
 | `server.start()`, `server.stop()` | Runs in the background, then stops |
@@ -92,7 +98,8 @@ ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
 - [x] Seeking
 - [x] RTCP sender reports
 - [x] Authentication (Digest)
-- [ ] Audio, and codecs other than H.264
+- [x] H.265 video
+- [ ] Audio, and other codecs
 - [ ] Recording and multicast
 
 ## License

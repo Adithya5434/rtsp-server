@@ -1,11 +1,12 @@
 import asyncio
 
-from .rtp import fragment
+from .rtp import MAX_PAYLOAD
 from .session import Session
 
 
 def send_frame(session: Session, frame: list[bytes], timestamp: int) -> None:
-    payloads = [piece for nal in frame for piece in fragment(nal)]
+    fragment = session.stream.format.fragment
+    payloads = [piece for nal in frame for piece in fragment(nal, MAX_PAYLOAD)]
     for i, payload in enumerate(payloads):
         marker = i == len(payloads) - 1
         session.send(session.rtp.packet(payload, timestamp, marker))

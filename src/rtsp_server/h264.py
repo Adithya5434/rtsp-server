@@ -1,5 +1,14 @@
+"""H.264: reading NAL units, RTP packets (RFC 6184) and SDP lines.
+
+h265.py offers the same names, so the rest of the server works with either.
+"""
+import base64
+
+NAME = "H.264"
+NAL_IDR = 5
 NAL_SPS = 7
 NAL_PPS = 8
+PARAMETER_SETS = (NAL_SPS, NAL_PPS)   # settings a decoder needs before any picture
 
 
 def nal_type(nal: bytes) -> int:
@@ -11,12 +20,39 @@ def split_nals(data: bytes) -> list[bytes]:
     return [part for part in parts if part]
 
 
-def find_parameter_sets(nals: list[bytes]) -> tuple[bytes, bytes]:
-    sps = next((n for n in nals if nal_type(n) == NAL_SPS), None)
-    pps = next((n for n in nals if nal_type(n) == NAL_PPS), None)
-    if sps is None or pps is None:
-        raise ValueError("no SPS/PPS found: is this a raw H.264 file?")
-    return sps, pps
+def is_keyframe(nal: bytes) -> bool:
+    return nal_type(nal) == NAL_IDR
+
+
+def fragment(nal: bytes, size: int) -> list[bytes]:
+    """Split a NAL unit that is too big for one packet (FU-A)."""
+    if len(nal) <= size:
+        return [nal]
+    indicator = (nal[0] & 0xE0) | 28
+    kind = nal[0] & 0x1F
+    data = nal[1:]
+    step = size - 2
+    chunks = [data[i:i + step] for i in range(0, len(data), step)]
+    pieces = []
+    for i, chunk in enumerate(chunks):
+        header = kind
+        if i == 0:
+            header |= 0x80
+        if i == len(chunks) - 1:
+            header |= 0x40
+        pieces.append(bytes([indicator, header]) + chunk)
+    return pieces
+
+
+def sdp_lines(sets: list[bytes]) -> list[str]:
+    """Describe the video. sets is [SPS, PPS]."""
+    profile = sets[0][1:4].hex()
+    encoded = ",".join(base64.b64encode(n).decode("ascii") for n in sets)
+    return [
+        "a=rtpmap:96 H264/90000",     # 96 = H.264, 90000 Hz clock
+        f"a=fmtp:96 packetization-mode=1;profile-level-id={profile};"
+        f"sprop-parameter-sets={encoded}",
+    ]
 
 def split_frames(nals: list[bytes]) -> list[list[bytes]]:
     frames, current, has_picture = [], [], False

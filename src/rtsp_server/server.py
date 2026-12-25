@@ -197,14 +197,14 @@ class RTSPServer:
             stream = self.streams.get(path)
             if stream is None:
                 return Response(404)
-            if stream.sps is None or stream.pps is None:
+            if stream.parameter_sets is None:
                 return Response(503)
             headers = {
                 "Content-Type": "application/sdp",
                 "Content-Base": request.uri.rstrip("/") + "/",
             }
             address = writer.get_extra_info("sockname")[0]
-            body = build_sdp(path, stream.sps, stream.pps, address, stream.duration)
+            body = build_sdp(path, stream.format.sdp_lines(stream.parameter_sets), address, stream.duration)
             return Response(200, headers, body)
 
         if request.method == "SETUP":
@@ -270,7 +270,7 @@ class RTSPServer:
         if session is None:
             return Response(454)
         stream = session.stream
-        if stream.sps is None:
+        if stream.parameter_sets is None:
             return Response(503)
         # A live stream cannot seek, so its Range header is ignored
         if stream.file is not None and "range" in request.headers:

@@ -5,26 +5,7 @@ import time
 from .rtcp import sender_report
 
 PAYLOAD_TYPE = 96
-MAX_PAYLOAD = 1400
-
-
-def fragment(nal: bytes, size: int = MAX_PAYLOAD) -> list[bytes]:
-    if len(nal) <= size:
-        return [nal]
-    indicator = (nal[0] & 0xE0) | 28
-    kind = nal[0] & 0x1F
-    data = nal[1:]
-    step = size - 2
-    chunks = [data[i:i + step] for i in range(0, len(data), step)]
-    pieces = []
-    for i, chunk in enumerate(chunks):
-        header = kind
-        if i == 0:
-            header |= 0x80
-        if i == len(chunks) - 1:
-            header |= 0x40
-        pieces.append(bytes([indicator, header]) + chunk)
-    return pieces
+MAX_PAYLOAD = 1400                    # bytes of video in one packet
 
 
 class RTPSender:

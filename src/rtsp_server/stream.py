@@ -2,9 +2,12 @@ import time
 from bisect import bisect_right
 from pathlib import Path
 
-from .h264 import NAL_PPS, NAL_SPS, find_parameter_sets, nal_type, split_frames, split_nals
+from . import h264, h265
+from .h264 import split_nals
 
-CODECS = {".h264": "h264", ".264": "h264"}
+FORMATS = {"h264": h264, "h265": h265}
+EXTENSIONS = {".h264": "h264", ".264": "h264",
+              ".h265": "h265", ".265": "h265", ".hevc": "h265"}
 
 
 class Stream:
@@ -13,29 +16,43 @@ class Stream:
         if file is not None:
             if not Path(file).is_file():
                 raise FileNotFoundError(file)
-            codec = codec or CODECS.get(Path(file).suffix.lower())
-        if codec not in CODECS.values():
+            codec = codec or EXTENSIONS.get(Path(file).suffix.lower())
+        if codec not in FORMATS:
             raise ValueError(f"unknown or missing codec: {codec}")
 
         self.path = path
         self.file = file
         self.codec = codec
+        self.format = FORMATS[codec]   # the h264 or h265 module
         self.loop = loop
         self.paused = False
         self.fps = fps
         self.frames: list[list[bytes]] = []
-        self.sps = self.pps = None
+        self._sets = {}                # NAL type -> latest parameter set
         self._server = server
         self._viewers = set()          # sessions that are playing
         if file is not None:
             nals = split_nals(Path(file).read_bytes())
-            self.sps, self.pps = find_parameter_sets(nals)
-            self.frames = split_frames(nals)
+            for nal in nals:
+                kind = self.format.nal_type(nal)
+                if kind in self.format.PARAMETER_SETS:
+                    self._sets.setdefault(kind, nal)
+            if self.parameter_sets is None:
+                raise ValueError(f"no decoder settings found: is this a raw {self.format.NAME} file?")
+            self.frames = self.format.split_frames(nals)
             if not self.frames:
                 raise ValueError(f"no video frames in {file}")
-        # Frame numbers where decoding can start (IDR pictures)
+        # Frame numbers where decoding can start
         self.keyframes = [i for i, frame in enumerate(self.frames)
-                          if any(nal_type(nal) == 5 for nal in frame)]
+                          if any(self.format.is_keyframe(nal) for nal in frame)]
+
+    @property
+    def parameter_sets(self) -> list[bytes] | None:
+        """The settings a decoder needs, in order; None until all have arrived."""
+        kinds = self.format.PARAMETER_SETS
+        if not all(kind in self._sets for kind in kinds):
+            return None
+        return [self._sets[kind] for kind in kinds]
 
     @property
     def duration(self) -> float | None:
@@ -62,7 +79,7 @@ class Stream:
         self._server.remove_stream(self.path)
 
     def send_frame(self, data: bytes, timestamp: float | None = None) -> None:
-        """Send one encoded H.264 frame to everyone watching. Safe from any thread.
+        """Send one encoded frame (in this stream's codec) to everyone watching. Safe from any thread.
 
         timestamp is in seconds; leave it out to use the time of the call.
         """
@@ -76,12 +93,15 @@ class Stream:
         if not nals:
             return
         for nal in nals:               # remember the decoder settings for DESCRIBE
-            if nal_type(nal) == NAL_SPS:
-                self.sps = nal
-            elif nal_type(nal) == NAL_PPS:
-                self.pps = nal
+            kind = self.format.nal_type(nal)
+            if kind in self.format.PARAMETER_SETS:
+                self._sets[kind] = nal
 
-        keyframe = any(nal_type(nal) == 5 for nal in nals)
+        keyframe = any(self.format.is_keyframe(nal) for nal in nals)
+        sets = self.parameter_sets or []
+        present = {self.format.nal_type(nal) for nal in nals}
+        # Settings this frame lacks, for a viewer who is just starting
+        missing = [s for s in sets if self.format.nal_type(s) not in present]
         for session in self._viewers:
             if self.paused:
                 session.need_keyframe = True
@@ -97,6 +117,5 @@ class Stream:
                     session.touch()
                     continue
                 session.need_keyframe = False
-                if self.sps and self.pps and not any(nal_type(n) == NAL_SPS for n in nals):
-                    frame = [self.sps, self.pps, *nals]
+                frame = [*missing, *nals]
             session.queue.put_nowait((frame, when))

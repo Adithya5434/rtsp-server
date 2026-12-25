@@ -8,7 +8,7 @@ A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server lib
 
 - Stream an H.264 or H.265 file, or send frames from your own code
 - Play, pause and seek (seeking works on files)
-- AAC audio alongside a video file
+- AAC audio, from a file or from your own code
 - RTP over UDP or over the RTSP TCP connection
 - Several streams and several viewers at once
 
@@ -77,6 +77,17 @@ server.stop()
 
 Frames must already be encoded in the stream's codec, `h264` or `h265` (raw images will not work), with start codes and without B-frames. A new viewer waits for the next keyframe, so send one every second or two, with the parameter sets (SPS and PPS, plus VPS for H.265) before the first. Viewers cannot connect until these have arrived.
 
+For sound, add `audio_codec="aac"` and call `send_audio()` with AAC in ADTS form, one or more whole frames at a time:
+
+```python
+camera = server.add_stream("/cam", codec="h264", audio_codec="aac")
+...
+camera.send_frame(video_frame)
+camera.send_audio(aac_frames)
+```
+
+Viewers cannot connect until both video settings and audio have arrived. If your source gives capture times, pass them as `timestamp` to both methods (seconds, on the same clock) for exact sync. [examples/live_audio.py](https://github.com/Adithya5434/rtsp-server/blob/main/examples/live_audio.py) feeds two files in as if they were live.
+
 See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/main/examples/live_stream.py) for a complete example.
 
 ## API
@@ -84,11 +95,12 @@ See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/ma
 | Call | What it does |
 |---|---|
 | `RTSPServer(host="127.0.0.1", port=8554, session_timeout=60, username=None, password=None)` | Creates a server |
-| `server.add_stream(path, file=None, codec=None, loop=True, fps=25, audio=None)` | Adds a stream and returns it. Without `file`, give `codec="h264"` or `"h265"` |
+| `server.add_stream(path, file=None, codec=None, loop=True, fps=25, audio=None, audio_codec=None)` | Adds a stream and returns it. Without `file`, give `codec="h264"` or `"h265"` |
 | `server.remove_stream(path)` | Removes a stream and disconnects its viewers |
 | `server.run()` | Runs until Ctrl+C |
 | `server.start()`, `server.stop()` | Runs in the background, then stops |
 | `stream.send_frame(data, timestamp=None)` | Sends one frame (streams without a file). `timestamp` is in seconds |
+| `stream.send_audio(data, timestamp=None)` | Sends AAC audio (live streams with `audio_codec="aac"`) |
 | `stream.pause()`, `stream.resume()` | Stops and restarts sending to all viewers |
 | `stream.viewers` | Number of viewers playing |
 | `stream.remove()` | Same as `server.remove_stream()` |
@@ -113,7 +125,8 @@ ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
 - [x] Authentication (Digest)
 - [x] H.265 video
 - [x] AAC audio from files
-- [ ] Live audio, and other codecs
+- [x] Live audio (AAC)
+- [ ] Other codecs
 - [ ] Recording and multicast
 
 ## License

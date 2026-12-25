@@ -52,14 +52,19 @@ async def play(session: Session) -> None:
 
 
 async def _play_live(session: Session) -> None:
-    """Send frames as send_frame() delivers them."""
-    previous = None
+    """Send frames as send_frame() and send_audio() deliver them."""
+    loop = asyncio.get_running_loop()
+    latest = anchor = None
     while True:
-        frame, when = await session.queue.get()
-        if previous is not None:
-            session.played += when - previous
-        previous = when
-        send_video(session, frame, when)
+        kind, frame, when = await session.queue.get()
+        if latest is None:
+            latest, anchor = when, loop.time() - when
+        session.played += max(0, when - latest)
+        latest = max(latest, when)
+        # One link between media time and real time for both tracks, so that
+        # their sender reports agree even if audio arrives in bursts
+        send = send_video if kind == "video" else send_audio
+        send(session, frame, when, anchor + when)
         await session.flush()
 
 

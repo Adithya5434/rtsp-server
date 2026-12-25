@@ -133,11 +133,11 @@ class RTSPServer:
 
 
     def add_stream(self, path: str, file: str | None = None, codec: str | None = None, loop: bool = True, fps: float = 25,
-                   audio: str | None = None) -> Stream:
+                   audio: str | None = None, audio_codec: str | None = None) -> Stream:
         path = "/" + path.strip("/")
         if path in self.streams:
             raise ValueError(f"stream already exists: {path}")
-        stream = Stream(path, file, codec, loop, fps, server=self, audio=audio)
+        stream = Stream(path, file, codec, loop, fps, server=self, audio=audio, audio_codec=audio_codec)
         self.streams[path] = stream
         return stream
 
@@ -200,7 +200,7 @@ class RTSPServer:
             stream = self.streams.get(path)
             if stream is None:
                 return Response(404)
-            if stream.parameter_sets is None:
+            if not stream.ready:
                 return Response(503)
             headers = {
                 "Content-Type": "application/sdp",
@@ -227,10 +227,12 @@ class RTSPServer:
         path, _, track = urlsplit(request.uri).path.strip("/").rpartition("/")
         stream = self.streams.get("/" + path)
         numbers = {"trackID=0": VIDEO}
-        if stream and stream.audio:
+        if stream and stream.has_audio:
             numbers["trackID=1"] = AUDIO
         if stream is None or track not in numbers:
             return Response(404)
+        if not stream.ready:
+            return Response(503)
         number = numbers[track]
         session = None
         if "session" in request.headers:    # adding the second track
@@ -288,7 +290,7 @@ class RTSPServer:
         if session is None:
             return Response(454)
         stream = session.stream
-        if stream.parameter_sets is None:
+        if not stream.ready:
             return Response(503)
         # A live stream cannot seek, so its Range header is ignored
         if stream.file is not None and "range" in request.headers:

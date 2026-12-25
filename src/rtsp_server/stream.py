@@ -12,9 +12,12 @@ EXTENSIONS = {".h264": "h264", ".264": "h264",
 
 class Stream:
     def __init__(self, path: str, file: str | None = None, codec: str | None = None,
-                 loop: bool = True, fps: float = 25, server=None, audio: str | None = None):
+                 loop: bool = True, fps: float = 25, server=None, audio: str | None = None,
+                 audio_codec: str | None = None):
         if audio is not None and file is None:
-            raise ValueError("audio needs a video file; live audio is not supported yet")
+            raise ValueError("an audio file needs a video file; for live audio use audio_codec")
+        if audio_codec is not None and (file is not None or audio_codec != "aac"):
+            raise ValueError('audio_codec must be "aac", on a stream without a file')
         if file is not None:
             if not Path(file).is_file():
                 raise FileNotFoundError(file)
@@ -24,7 +27,10 @@ class Stream:
 
         self.path = path
         self.file = file
+        # For live audio this stays None until the first send_audio()
         self.audio = None if audio is None else aac.load(audio)
+        self.has_audio = audio is not None or audio_codec is not None
+        self._next_audio = None        # when the next live audio frame is expected
         self.codec = codec
         self.format = FORMATS[codec]   # the h264 or h265 module
         self.loop = loop
@@ -56,6 +62,11 @@ class Stream:
         if not all(kind in self._sets for kind in kinds):
             return None
         return [self._sets[kind] for kind in kinds]
+
+    @property
+    def ready(self) -> bool:
+        """True once a viewer can be told everything about the stream."""
+        return self.parameter_sets is not None and (self.audio is not None or not self.has_audio)
 
     @property
     def duration(self) -> float | None:
@@ -91,6 +102,46 @@ class Stream:
         when = time.monotonic() if timestamp is None else timestamp
         self._server._call(self._deliver, bytes(data), when)
 
+    def send_audio(self, data: bytes, timestamp: float | None = None) -> None:
+        """Send AAC audio (whole ADTS frames) to everyone watching. Safe from any thread.
+
+        timestamp is when the first frame starts, on the same clock as
+        send_frame(). Leave it out to follow on from the previous audio.
+        """
+        if self.file is not None or not self.has_audio:
+            raise RuntimeError('send_audio() needs a live stream with audio_codec="aac"')
+        audio, used = aac.parse(bytes(data))
+        if used != len(data):
+            raise ValueError("send_audio() needs whole ADTS frames")
+        step = audio.frame_duration
+        if timestamp is None:
+            # Frames are evenly spaced. Only jump to the clock after a gap or
+            # a large drift, so uneven calls do not make the sound stutter.
+            now = time.monotonic() - step * (len(audio.frames) - 1)
+            timestamp = self._next_audio
+            if timestamp is None or abs(timestamp - now) > 0.5:
+                timestamp = now
+        self._next_audio = timestamp + step * len(audio.frames)
+        self._server._call(self._deliver_audio, audio, timestamp)
+
+    def _deliver_audio(self, audio: aac.AACAudio, when: float) -> None:
+        frames, audio.frames = audio.frames, []
+        self.audio = audio             # remember the settings for DESCRIBE
+        for session in self._viewers:
+            if self.paused or session.need_keyframe:
+                session.touch()        # start with the picture, not before it
+                continue
+            for i, frame in enumerate(frames):
+                if session.queue.full():   # viewer too slow: skip ahead
+                    self._drop_queued(session)
+                    break
+                session.queue.put_nowait(("audio", frame, when + i * audio.frame_duration))
+
+    def _drop_queued(self, session) -> None:
+        while not session.queue.empty():
+            session.queue.get_nowait()
+        session.need_keyframe = True
+
     def _deliver(self, data: bytes, when: float) -> None:
         nals = split_nals(data)
         if not nals:
@@ -111,9 +162,7 @@ class Stream:
                 session.touch()    # our silence, not the viewer's
                 continue
             if session.queue.full():   # viewer too slow: skip ahead
-                while not session.queue.empty():
-                    session.queue.get_nowait()
-                session.need_keyframe = True
+                self._drop_queued(session)
             frame = nals
             if session.need_keyframe:
                 if not keyframe:
@@ -121,4 +170,4 @@ class Stream:
                     continue
                 session.need_keyframe = False
                 frame = [*missing, *nals]
-            session.queue.put_nowait((frame, when))
+            session.queue.put_nowait(("video", frame, when))

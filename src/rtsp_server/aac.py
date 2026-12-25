@@ -29,9 +29,19 @@ class AACAudio:
 
 
 def load(file: str) -> AACAudio:
-    """Read an ADTS file: each frame has a small header of its own."""
-    data = Path(file).read_bytes()
-    error = ValueError(f"not an AAC file in ADTS form: {file}")
+    """Read an ADTS file. A cut-off last frame is ignored."""
+    try:
+        return parse(Path(file).read_bytes())[0]
+    except ValueError:
+        raise ValueError(f"not an AAC file in ADTS form: {file}") from None
+
+
+def parse(data: bytes) -> tuple[AACAudio, int]:
+    """Read ADTS frames, each with a small header of its own.
+
+    Returns the audio and how many bytes made up whole frames.
+    """
+    error = ValueError("not AAC audio in ADTS form")
     frames, settings, start = [], None, 0
     while start + 7 <= len(data):
         head = data[start:start + 7]
@@ -53,7 +63,7 @@ def load(file: str) -> AACAudio:
         raise error
     object_type, rate_index, channels = settings
     config = struct.pack("!H", (object_type << 11) | (rate_index << 7) | (channels << 3))
-    return AACAudio(SAMPLE_RATES[rate_index], channels, config, frames)
+    return AACAudio(SAMPLE_RATES[rate_index], channels, config, frames), start
 
 
 def packets(frame: bytes, size: int) -> list[bytes]:

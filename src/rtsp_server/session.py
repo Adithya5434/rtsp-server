@@ -67,7 +67,7 @@ class Session:
     origin: float = 0.0                # clock value where this pass of the file began
     played: float = 0.0                # position told to the player; a seek changes it
     task: asyncio.Task | None = None
-    queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=50))
+    queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=150))
     need_keyframe: bool = True
     last_seen: float = field(default_factory=time.monotonic)
 

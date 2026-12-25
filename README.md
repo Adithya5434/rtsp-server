@@ -1,6 +1,6 @@
 # rtsp-server
 
-A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264 and H.265 video, with AAC, Opus, G.711 or uncompressed audio, to players such as ffplay, mpv and VLC, and has no dependencies outside the standard library.
+A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264 and H.265 video, with AAC, Opus, G.711 or uncompressed audio, to players such as ffplay, mpv and VLC, and has no dependencies outside the standard library (reading MP4 and MKV files is an optional extra).
 
 > Early version (0.x). The API may change.
 
@@ -21,6 +21,12 @@ Python 3.10 or newer is needed.
 pip install rtsp-server
 ```
 
+To serve MP4 or MKV files, also install PyAV:
+
+```
+pip install "rtsp-server[files]"
+```
+
 ## Stream a file
 
 ```python
@@ -37,7 +43,15 @@ Then play it:
 ffplay rtsp://127.0.0.1:8554/test
 ```
 
-The file must be raw H.264 (`.h264`) or H.265 (`.h265`, `.hevc`) in Annex B form, not MP4. Set `fps` to match the video exactly, or sound and picture drift apart (for 29.97 use `fps=30000/1001`). To convert a video with ffmpeg:
+An MP4, MKV, MOV or WebM file works directly, with its sound (needs `[files]`, see Install):
+
+```python
+server.add_stream("/test", file="movie.mp4")
+```
+
+The video in it must be H.264 or H.265, and the audio AAC-LC, Opus, G.711 or PCM. Nothing is converted. `fps` is not needed, since the file has its own timing, and B-frames are fine. The whole file is read into memory.
+
+Otherwise the file must be raw H.264 (`.h264`) or H.265 (`.h265`, `.hevc`) in Annex B form, not MP4. Set `fps` to match the video exactly, or sound and picture drift apart (for 29.97 use `fps=30000/1001`). To convert a video with ffmpeg:
 
 ```
 ffmpeg -i input.mp4 -an -c:v libx264 -pix_fmt yuv420p -bf 0 -g 25 -r 25 -f h264 video.h264

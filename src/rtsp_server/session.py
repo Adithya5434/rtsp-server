@@ -85,8 +85,8 @@ class Session:
         """Jump to a time in the file, backing up to the keyframe before it."""
         stream = self.stream
         loops, offset = divmod(start, stream.duration)   # looped files wrap round
-        self.position = stream.keyframe_before(int(offset * stream.fps + 1e-6))
-        time_in_file = self.position / stream.fps
+        self.position = stream.keyframe_at(offset)
+        time_in_file = stream.shown_at(self.position)
         if stream.audio:               # first audio frame at or after the picture
             self.audio_position = stream.audio.index_at(time_in_file)
         self.origin = self.clock - time_in_file

@@ -78,7 +78,7 @@ async def _play_file(session: Session) -> None:
     while True:
         video_at = audio_at = math.inf
         if session.position < len(stream.frames):
-            video_at = session.position / stream.fps
+            video_at = stream.sent_at(session.position)
         if audio and session.audio_position < len(audio.frames):
             at = audio.start(session.audio_position)
             if at < stream.duration:          # the video decides the length
@@ -94,16 +94,18 @@ async def _play_file(session: Session) -> None:
             continue
 
         clock = session.origin + min(video_at, audio_at)
-        session.advance(clock)
-        due = anchor + clock
-        await asyncio.sleep(max(0, due - loop.time()))
+        # With B-frames the first frames are sent slightly before their slot
+        session.advance(max(clock, session.clock))
+        await asyncio.sleep(max(0, anchor + clock - loop.time()))
         if video_at <= audio_at:
             if not stream.paused:
-                send_video(session, stream.frames[session.position], clock, due)
+                # Stamped with when it is shown, which may differ from now
+                shown = session.origin + stream.shown_at(session.position)
+                send_video(session, stream.frames[session.position], shown, anchor + shown)
             session.position += 1
         else:
             if not stream.paused:
-                send_audio(session, audio.frames[session.audio_position], clock, due)
+                send_audio(session, audio.frames[session.audio_position], clock, anchor + clock)
             session.audio_position += 1
         if stream.paused:
             session.touch()           # our silence, not the viewer's

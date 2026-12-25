@@ -2,6 +2,7 @@ import time
 from bisect import bisect_right
 from pathlib import Path
 
+from . import media
 from .codecs import aac, g711, h264, h265, opus, pcm
 from .codecs.h264 import split_nals
 
@@ -27,9 +28,14 @@ class Stream:
             raise ValueError("audio_channels must be 1 or 2, and audio_rate at least 1000")
         if audio_codec == "opus" and audio_channels not in (1, 2):
             raise ValueError("audio_channels must be 1 or 2")
+        container = None               # set for MP4, MKV and the like
         if file is not None:
             if not Path(file).is_file():
                 raise FileNotFoundError(file)
+            if Path(file).suffix.lower() in media.EXTENSIONS:
+                # An audio file of its own replaces the container's sound
+                container = media.load(file, with_audio=audio is None)
+                codec = container.codec
             codec = codec or EXTENSIONS.get(Path(file).suffix.lower())
         if codec not in FORMATS:
             raise ValueError(f"unknown or missing codec: {codec}")
@@ -69,7 +75,23 @@ class Stream:
         self._sets = {}                # NAL type -> latest parameter set
         self._server = server
         self._viewers = set()          # sessions that are playing
-        if file is not None:
+        # Container files say when each frame is shown; raw files do not
+        self._shown = self._sent = self._length = None
+        if container:
+            self.frames = container.frames
+            self._shown, self._sent = container.shown, container.sent
+            self._length = container.duration
+            for frame in self.frames:
+                for nal in frame:
+                    kind = self.format.nal_type(nal)
+                    if kind in self.format.PARAMETER_SETS:
+                        self._sets.setdefault(kind, nal)
+            if self.parameter_sets is None:
+                raise ValueError(f"no decoder settings found in {file}")
+            if container.audio:
+                self.audio, self.has_audio = container.audio, True
+                self.audio_codec = getattr(container.audio, "codec", "aac")
+        elif file is not None:
             nals = split_nals(Path(file).read_bytes())
             for nal in nals:
                 kind = self.format.nal_type(nal)
@@ -100,7 +122,25 @@ class Stream:
     @property
     def duration(self) -> float | None:
         """Length of the file in seconds; None for live streams."""
-        return None if self.file is None else len(self.frames) / self.fps
+        if self.file is None:
+            return None
+        return self._length or len(self.frames) / self.fps
+
+    def shown_at(self, index: int) -> float:
+        """When a file's frame is displayed, in seconds from the start."""
+        return index / self.fps if self._shown is None else self._shown[index]
+
+    def sent_at(self, index: int) -> float:
+        """When to send it. Earlier than shown_at() if there are B-frames."""
+        return index / self.fps if self._sent is None else self._sent[index]
+
+    def keyframe_at(self, seconds: float) -> int:
+        """The last keyframe displayed at or before this time."""
+        if self._shown is None:
+            return self.keyframe_before(int(seconds * self.fps + 1e-6))
+        times = [self._shown[i] for i in self.keyframes]
+        found = bisect_right(times, seconds + 1e-6)
+        return self.keyframes[found - 1] if found else 0
 
     def keyframe_before(self, index: int) -> int:
         """The last keyframe at or before this frame."""

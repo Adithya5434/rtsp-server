@@ -9,11 +9,13 @@ def send_frame(session: Session, frame: list[bytes], timestamp: int) -> None:
     for i, payload in enumerate(payloads):
         marker = i == len(payloads) - 1
         session.send(session.rtp.packet(payload, timestamp, marker))
+    session.report_if_due()
 
 
 async def play(session: Session) -> None:
     stream = session.stream
     session.need_keyframe = True
+    session.next_report = 0.0                 # report right after the first frame
     while not session.queue.empty():          # drop old live frames
         session.queue.get_nowait()
     stream._viewers.add(session)

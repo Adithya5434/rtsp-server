@@ -90,7 +90,7 @@ ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
 ## TODO
 
 - [x] Seeking
-- [ ] RTCP sender reports
+- [x] RTCP sender reports
 - [x] Authentication (Digest)
 - [ ] Audio, and codecs other than H.264
 - [ ] Recording and multicast

@@ -244,6 +244,7 @@ class RTSPServer:
             except OSError:
                 return Response(500)
             session.address = (viewer_ip, first)
+            session.rtcp_address = (viewer_ip, second)
             transport = (f"RTP/AVP;unicast;client_port={first}-{second};"
                          f"server_port={port}-{port + 1}")
 

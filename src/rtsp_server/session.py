@@ -19,7 +19,8 @@ class Session:
     state: str = "ready"
     rtp: RTPSender = field(default_factory=RTPSender)
     timestamp: int = field(default_factory=lambda: secrets.randbits(32))
-    position: int = 0
+    position: int = 0                  # next frame in the file
+    played: float = 0.0                # seconds of video so far; never goes back
     task: asyncio.Task | None = None
     queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=50))
     need_keyframe: bool = True

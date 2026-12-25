@@ -1,0 +1,89 @@
+# rtsp-server
+
+A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264 video to players such as ffplay and VLC, and has no dependencies outside the standard library.
+
+> Early version (0.1). It is not on PyPI yet, and the API may change.
+
+## Features
+
+- Stream an H.264 file, or send frames from your own code
+- RTP over UDP or over the RTSP TCP connection
+- Several streams and several viewers at once
+
+## Install
+
+Python 3.10 or newer is needed.
+
+```
+git clone https://github.com/Adithya5434/rtsp-server.git
+cd rtsp-server
+pip install .
+```
+
+## Stream a file
+
+```python
+from rtsp_server import RTSPServer
+
+server = RTSPServer()
+server.add_stream("/test", file="video.h264", fps=25)
+server.run()   # until Ctrl+C
+```
+
+Then play it:
+
+```
+ffplay rtsp://127.0.0.1:8554/test
+```
+
+The file must be raw H.264 (Annex B), not MP4. Set `fps` to match the video. To convert a video with ffmpeg:
+
+```
+ffmpeg -i input.mp4 -an -c:v libx264 -pix_fmt yuv420p -bf 0 -g 25 -r 25 -f h264 video.h264
+```
+
+## Send frames yourself
+
+```python
+server = RTSPServer()
+camera = server.add_stream("/cam", codec="h264")
+server.start()                 # runs in the background
+
+for frame in my_frames():      # your own source
+    camera.send_frame(frame)   # one encoded H.264 frame, as bytes
+
+server.stop()
+```
+
+Frames must already be encoded as H.264 (raw images will not work), with start codes and without B-frames. A new viewer waits for the next keyframe, so send one every second or two, with SPS and PPS before the first. Viewers cannot connect until SPS and PPS have arrived.
+
+See [examples/live_stream.py](examples/live_stream.py) for a complete example.
+
+## API
+
+| Call | What it does |
+|---|---|
+| `RTSPServer(host="127.0.0.1", port=8554, session_timeout=60)` | Creates a server |
+| `server.add_stream(path, file=None, codec=None, loop=True, fps=25)` | Adds a stream and returns it. Without `file`, give `codec="h264"` |
+| `server.remove_stream(path)` | Removes a stream and disconnects its viewers |
+| `server.run()` | Runs until Ctrl+C |
+| `server.start()`, `server.stop()` | Runs in the background, then stops |
+| `stream.send_frame(data, timestamp=None)` | Sends one frame (streams without a file). `timestamp` is in seconds |
+| `stream.pause()`, `stream.resume()` | Stops and restarts sending to all viewers |
+| `stream.viewers` | Number of viewers playing |
+| `stream.remove()` | Same as `server.remove_stream()` |
+
+
+**There is no password or encryption.** Anyone who can reach the port can watch, so do not expose it to the internet.
+
+## TODO
+
+- [ ] Seeking
+- [ ] RTCP sender reports
+- [ ] Authentication
+- [ ] Audio, and codecs other than H.264
+- [ ] Recording and multicast
+
+## License
+
+MIT, see [LICENSE](LICENSE).

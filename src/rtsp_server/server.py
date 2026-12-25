@@ -261,10 +261,9 @@ class RTSPServer:
         base = request.uri.rstrip("/").removesuffix("/trackID=0")
         headers = {"Session": session.id}
         info = f"url={base}/trackID=0;seq={session.rtp.sequence}"
-        if stream.file is None:
-            headers["Range"] = "npt=now-"
-        else:
-            headers["Range"] = f"npt={session.position / stream.fps:.3f}-"
+        # Must not go back when the file loops, or the player freezes after PAUSE
+        headers["Range"] = f"npt={session.played:.3f}-"
+        if stream.file is not None:
             info += f";rtptime={session.timestamp & 0xFFFFFFFF}"
         headers["RTP-Info"] = info
         return Response(200, headers)

@@ -30,8 +30,12 @@ async def play(session: Session) -> None:
 
 async def _play_live(session: Session) -> None:
     """Send frames as send_frame() delivers them."""
+    previous = None
     while True:
         frame, when = await session.queue.get()
+        if previous is not None:
+            session.played += when - previous
+        previous = when
         send_frame(session, frame, session.timestamp + int(when * 90000))
         await session.flush()
 
@@ -55,5 +59,6 @@ async def _play_file(session: Session) -> None:
             session.position += 1
             await session.flush()
         session.timestamp += round(90000 / stream.fps)
+        session.played += 1 / stream.fps
         next_time += 1 / stream.fps
         await asyncio.sleep(max(0, next_time - loop.time()))

@@ -7,9 +7,9 @@ and microphones do, so the bytes of each sample are swapped here.
 import math
 import struct
 from dataclasses import dataclass
-from pathlib import Path
 
 from ..rtp import MAX_PAYLOAD
+from ..store import Chunks, map_file, total_size
 
 PAYLOAD_TYPE = 97
 WIDTHS = {"l16": 2, "l24": 3}          # bytes in one sample
@@ -41,7 +41,7 @@ class PCMAudio:
 
     @property
     def duration(self) -> float:
-        return sum(map(len, self.frames)) / self.block / self.sample_rate
+        return total_size(self.frames) / self.block / self.sample_rate
 
     def start(self, index: int) -> float:
         """When a frame begins, in seconds from the first."""
@@ -77,26 +77,36 @@ def parse(data: bytes, codec: str, sample_rate: int, channels: int) -> PCMAudio:
     return audio
 
 
+def view(data, start: int, end: int, codec: str, sample_rate: int, channels: int) -> PCMAudio:
+    """Like parse(), for samples in a file: they are swapped as they are read."""
+    width = WIDTHS[codec]
+    audio = PCMAudio(codec, sample_rate, channels, [])
+    audio.frames = Chunks(data, start, end, audio.samples_per_frame * audio.block,
+                          change=lambda piece: _swap(piece, width))
+    return audio
+
+
 def load(file: str) -> PCMAudio:
     """Read a WAV file with 16 or 24 bit samples."""
-    data = Path(file).read_bytes()
+    data = map_file(file)
     error = ValueError(f"not a 16 or 24 bit PCM WAV file: {file}")
     if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         raise error
     form, start = None, 12
     while start + 8 <= len(data):      # a WAV file is a row of named chunks
-        name, size = struct.unpack_from("<4sI", data, start)
-        body = data[start + 8:start + 8 + size]
-        if name == b"fmt " and len(body) >= 16:
-            form = struct.unpack_from("<HHIIHH", body)
+        name, size = struct.unpack("<4sI", data[start:start + 8])
+        first = start + 8
+        length = max(0, min(size, len(data) - first))    # the file may be cut off
+        if name == b"fmt " and length >= 16:
+            form = struct.unpack("<HHIIHH", data[first:first + 16])
         elif name == b"data" and form:
             kind, channels, rate, _, _, bits = form
             codec = {16: "l16", 24: "l24"}.get(bits)
             # 1 is plain PCM; 0xFFFE is the extended header ffmpeg uses for 24 bit
             if kind not in (1, 0xFFFE) or codec is None or not 1 <= channels <= 2 or rate < 1000:
                 raise error
-            usable = len(body) - len(body) % (WIDTHS[codec] * channels)
+            usable = length - length % (WIDTHS[codec] * channels)
             if usable:
-                return parse(body[:usable], codec, rate, channels)
+                return view(data, first, first + usable, codec, rate, channels)
         start += 8 + size + size % 2   # chunks are padded to an even size
     raise error

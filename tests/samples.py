@@ -3,6 +3,7 @@
 The raw H.264, H.265 and audio bytes are not real pictures or sound: the server
 never decodes them, and made-up bytes let every one be compared exactly.
 """
+import random
 import struct
 from fractions import Fraction
 
@@ -106,9 +107,12 @@ def ogg_opus(packets: list[bytes], channels: int = 2, serial: int = 7) -> bytes:
 
 
 # ---------------------------------------------------------------- made with PyAV
-def _picture(av, width: int, height: int, pix_fmt: str, shade: int):
+def _picture(av, width: int, height: int, pix_fmt: str, shade: int, noise=None):
     frame = av.VideoFrame(width, height, pix_fmt)
     for number, plane in enumerate(frame.planes):
+        if noise:                      # hardly compresses, for large files
+            plane.update(noise.randbytes(plane.line_size * plane.height))
+            continue
         line = bytes((x * 3 + shade * (number + 1)) % 200 + 20 for x in range(plane.line_size))
         plane.update(line * plane.height)
     return frame
@@ -117,7 +121,7 @@ def _picture(av, width: int, height: int, pix_fmt: str, shade: int):
 def write_container(path, video: str = "libx264", audio: str | None = "aac", frames: int = 50,
                     fps: int = 25, width: int = 160, height: int = 128, gop: int = 10,
                     bframes: int = 0, audio_rate: int = 48000, layout: str = "stereo",
-                    audio_format: str | None = None):
+                    audio_format: str | None = None, noisy: bool = False):
     """A real, decodable file with pictures and (optionally) silence."""
     import av
 
@@ -139,8 +143,9 @@ def write_container(path, video: str = "libx264", audio: str | None = "aac", fra
         sound = None
         if audio:
             sound = out.add_stream(audio, rate=audio_rate, layout=layout)
+        noise = random.Random(1) if noisy else None
         for i in range(frames):
-            frame = _picture(av, width, height, picture.codec_context.pix_fmt, i * 3)
+            frame = _picture(av, width, height, picture.codec_context.pix_fmt, i * 3, noise)
             frame.pts, frame.time_base = i, Fraction(1, fps)
             out.mux(picture.encode(frame))
         out.mux(picture.encode(None))

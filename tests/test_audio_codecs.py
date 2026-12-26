@@ -258,3 +258,23 @@ def test_live_mp3_cut_anywhere(tmp_path):
     assert len(frames) >= 30
     assert all(f[0] == 0xFF and f[1] & 0xE0 == 0xE0 for f in frames[1:])
     assert b"".join(frames[1:]) in data
+
+
+# ---------------------------------------------------------------- AAC settings in containers
+@pytest.mark.parametrize("config, clock, kept", [
+    ("1190", 48000, "1190"),
+    ("119056e500", 48000, "1190"),                 # AAC-LC with a note that SBR follows
+    ("2b318800", 24000, "2b318800"),               # HE-AAC 5.1, as films often have
+    ("eb8a0800", 22050, "eb8a0800"),               # HE-AAC with parametric stereo
+])
+def test_aac_container_settings(config, clock, kept):
+    assert aac.stream_config(bytes.fromhex(config)) == (clock, bytes.fromhex(kept))
+
+
+@pytest.mark.parametrize("config", [
+    "", "11", "0a10", "2b31", "17ff",              # short, AAC Main, cut off, bad rate
+    "2b319000",                                    # "HE" on top of something else
+])
+def test_aac_settings_that_cannot_be_sent(config):
+    with pytest.raises(ValueError):
+        aac.stream_config(bytes.fromhex(config))

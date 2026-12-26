@@ -65,4 +65,4 @@ def test_restart_markers_are_carried_or_refused():
 
 def test_read_file(write):
     pictures = samples.jpeg_pictures(6)
-    assert mjpeg.read_file(write("v.mjpeg", b"".join(pictures))) == pictures
+    assert list(mjpeg.read_file(write("v.mjpeg", b"".join(pictures)))) == pictures

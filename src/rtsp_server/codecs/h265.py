@@ -24,9 +24,11 @@ def is_keyframe(nal: bytes) -> bool:
     return 16 <= nal_type(nal) <= 21   # BLA, IDR and CRA pictures
 
 
-def split_frames(nals: list[bytes]) -> list[list[bytes]]:
+def split_frames(nals, head=lambda nal: nal) -> list[list]:
+    """Group NAL units into frames. head(item) gives an item's first bytes."""
     frames, current, has_picture = [], [], False
-    for nal in nals:
+    for item in nals:
+        nal = head(item)
         kind = nal_type(nal)
         is_picture = kind < 32
         # The bit after the header marks the first slice of a picture
@@ -35,7 +37,7 @@ def split_frames(nals: list[bytes]) -> list[list[bytes]]:
         if has_picture and (starts_frame or first_slice):
             frames.append(current)
             current, has_picture = [], False
-        current.append(nal)
+        current.append(item)
         has_picture = has_picture or is_picture
     if has_picture:
         frames.append(current)

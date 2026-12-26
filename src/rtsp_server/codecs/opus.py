@@ -7,7 +7,8 @@ import math
 import struct
 from bisect import bisect_left
 from itertools import accumulate
-from pathlib import Path
+
+from ..store import Spool, map_file
 
 CLOCK = 48000
 PAYLOAD_TYPE = 97
@@ -78,7 +79,7 @@ def _ogg_packets(data: bytes):
     while start + 27 <= len(data):
         if data[start:start + 4] != b"OggS":
             raise ValueError("not an Ogg file")
-        number = struct.unpack_from("<I", data, start + 14)[0]
+        number = struct.unpack("<I", data[start + 14:start + 18])[0]
         table = data[start + 27:start + 27 + data[start + 26]]    # piece sizes
         offset = start + 27 + len(table)
         end = offset + sum(table)
@@ -98,13 +99,19 @@ def _ogg_packets(data: bytes):
 def load(file: str) -> OpusAudio:
     error = ValueError(f"not an Ogg Opus file with 1 or 2 channels: {file}")
     try:
-        packets = _ogg_packets(Path(file).read_bytes())
+        packets = _ogg_packets(map_file(file))
         head = next(packets, b"")
         # byte 9 is the channel count, byte 18 the layout (0 = mono or stereo)
         if len(head) < 19 or head[:8] != b"OpusHead" or head[9] not in (1, 2) or head[18]:
             raise error
         next(packets, None)            # the comments packet
-        audio = OpusAudio(head[9], [packet for packet in packets if packet])
+        # A packet may be spread over several Ogg pages, so join them on disk
+        spool = Spool()
+        for packet in packets:
+            if packet:
+                spool.add(packet)
+        spool.close()
+        audio = OpusAudio(head[9], spool.pieces)
     except ValueError:
         raise error from None
     if not audio.frames:

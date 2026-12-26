@@ -128,11 +128,13 @@ class Packetizer:
         return payloads
 
 
-def read_file(file: str) -> list[bytes]:
-    """The pictures in a raw .mjpeg file: JPEGs one after another."""
+def read_file(file: str):
+    """Yields the pictures in a raw .mjpeg file: JPEGs one after another."""
     try:
         import av
     except ImportError:
         raise ImportError('MJPEG needs PyAV: pip install "rtsp-server[files]"') from None
     with av.open(file, format="mjpeg") as container:
-        return [bytes(p) for p in container.demux(container.streams.video[0]) if p.size]
+        for packet in container.demux(container.streams.video[0]):
+            if packet.size:
+                yield bytes(packet)

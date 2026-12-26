@@ -5,7 +5,8 @@ so the bytes go into RTP packets just as they are.
 """
 import math
 from dataclasses import dataclass
-from pathlib import Path
+
+from ..store import Chunks, map_file, total_size
 
 SAMPLE_RATE = 8000
 FRAME_SIZE = 160                       # bytes in one packet: 20 ms of sound
@@ -28,7 +29,7 @@ class G711Audio:
 
     @property
     def duration(self) -> float:
-        return sum(map(len, self.frames)) / SAMPLE_RATE
+        return total_size(self.frames) / SAMPLE_RATE
 
     def start(self, index: int) -> float:
         """When a frame begins, in seconds from the first."""
@@ -53,7 +54,8 @@ def parse(data: bytes, codec: str) -> G711Audio:
 
 
 def load(file: str, codec: str) -> G711Audio:
-    audio = parse(Path(file).read_bytes(), codec)
+    data = map_file(file)
+    audio = G711Audio(codec, Chunks(data, 0, len(data), FRAME_SIZE))
     if not audio.frames:
         raise ValueError(f"no audio in {file}")
     return audio

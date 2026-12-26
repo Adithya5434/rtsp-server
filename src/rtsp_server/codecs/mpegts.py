@@ -4,10 +4,11 @@ A transport stream is a row of 188-byte packets. Whole packets go into RTP,
 so sending needs no library. PyAV is used to find the timing in a file.
 It offers the names h264.py does; here a "NAL unit" is one RTP payload.
 """
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import dataclass
-from pathlib import Path
+
+from ..store import Slices, map_file
 
 NAME = "MPEG-TS"
 PAYLOAD_TYPE = 33                      # fixed number for transport streams
@@ -58,7 +59,7 @@ class Live:
 
 @dataclass
 class TSFile:
-    payloads: list[bytes]
+    payloads: Slices                   # read from the file when asked for
     times: list[float]                 # when to send each, in seconds
     keyframes: list[int]               # payloads where playing can start
     duration: float
@@ -114,10 +115,24 @@ def load(file: str) -> TSFile:
     except ImportError:
         raise ImportError('MPEG-TS files need PyAV: pip install "rtsp-server[files]"') from None
 
-    data = Path(file).read_bytes()
-    data = data[:len(data) // PACKET * PACKET]
-    if not data or any(byte != SYNC for byte in data[::PACKET]):
-        raise ValueError(f"not an MPEG transport stream with 188-byte packets: {file}")
+    data = map_file(file)
+    size = len(data) // PACKET * PACKET          # a cut-off last packet is left out
+    error = ValueError(f"not an MPEG transport stream with 188-byte packets: {file}")
+    if not size:
+        raise error
+    # One pass, a few thousand packets at a time: every packet must start with the
+    # sync byte; note the program tables (PID 0) and count the packets of each PID
+    tables, counts = [], Counter()
+    for at in range(0, size, PACKET * 8192):
+        block = data[at:min(at + PACKET * 8192, size)]
+        if any(byte != SYNC for byte in block[::PACKET]):
+            raise error
+        for i in range(0, len(block), PACKET):
+            pid = (block[i + 1] & 0x1F) << 8 | block[i + 2]
+            if not pid:
+                tables.append(at + i)
+            if block[i + 3] & 0x10:
+                counts[pid] += 1
 
     # Where in the file each frame begins, and when it is decoded and shown
     stamps, starts, shown = [], [], []
@@ -139,15 +154,15 @@ def load(file: str) -> TSFile:
     stamps.sort()
 
     # A viewer who seeks needs the program table (PID 0) before the keyframe
-    tables = [i for i in range(0, len(data), PACKET)
-              if ((data[i + 1] & 0x1F) << 8 | data[i + 2]) == 0]
     starts = [tables[found - 1] if (found := bisect_right(tables, pos)) else 0
               for pos in starts]
 
     # Cut into payloads, with a boundary at every place playing can start
-    edges = sorted({0, len(data), *starts})
-    offsets = [i for a, b in zip(edges, edges[1:]) for i in range(a, b, PAYLOAD)]
-    payloads = [data[a:b] for a, b in zip(offsets, offsets[1:] + [len(data)])]
+    edges = sorted({0, size, *starts})
+    payloads = Slices(data)
+    for a, b in zip(edges, edges[1:]):
+        payloads.cut(a, b, PAYLOAD)
+    offsets = payloads.offsets
 
     # Time of a byte: in between the frames on either side of it
     positions = [pos for pos, _ in stamps]
@@ -165,7 +180,5 @@ def load(file: str) -> TSFile:
     lengths = [(max(t) - min(t)) * len(t) / (len(t) - 1)
                for t in (shown, *others.values()) if len(t) > 1]
     duration = max(*lengths, times[-1] + 0.001)
-    keyframes = [offsets.index(start) for start in sorted(set(starts))]
-    counts = Counter((data[i + 1] & 0x1F) << 8 | data[i + 2]
-                     for i in range(0, len(data), PACKET) if data[i + 3] & 0x10)
+    keyframes = [bisect_left(offsets, start) for start in sorted(set(starts))]
     return TSFile(payloads, times, keyframes or list(range(len(payloads))), duration, counts)

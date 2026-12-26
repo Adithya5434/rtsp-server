@@ -50,7 +50,17 @@ An MP4, MKV, MOV or WebM file works directly, with its sound (needs `[files]`, s
 server.add_stream("/test", file="movie.mp4")
 ```
 
-The video in it must be H.264, H.265 or MJPEG, and the audio AAC-LC, Opus, MP3, G.711, G.722, G.726 or PCM. Nothing is converted. `fps` is not needed, since the file has its own timing, and B-frames are fine. The whole file is read into memory.
+The video in it must be H.264, H.265 or MJPEG, and the audio AAC (LC or HE), Opus, MP3, G.711, G.722, G.726 or PCM. Nothing is converted. `fps` is not needed, since the file has its own timing, and B-frames are fine.
+
+Files of any kind stay on disk and are read as they are played, so a long movie takes little memory. Adding a stream reads the file once to find the frames. MP4, MKV and other containers are read in place too. A few formats have to be rewritten into a temporary file first, which needs free disk space: MJPEG video, `.opus` and `.ogg` files, and uncompressed, G.711, G.722 or G.726 sound inside a container. Do not change or delete a file while it is being served: remove its stream first.
+
+With `in_memory=True` the file is held in memory instead:
+
+```python
+server.add_stream("/clip", file="clip.mp4", in_memory=True)
+```
+
+Playing then never waits for the disk, and the file can be changed or deleted afterwards without affecting the stream. The cost is memory at least the size of the file, so use it for small files, or for ones on a slow or network drive.
 
 Otherwise the file must be raw H.264 (`.h264`) or H.265 (`.h265`, `.hevc`) in Annex B form, not MP4. Set `fps` to match the video exactly, or sound and picture drift apart (for 29.97 use `fps=30000/1001`). To convert a video with ffmpeg:
 

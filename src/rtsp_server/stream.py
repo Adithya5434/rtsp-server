@@ -7,6 +7,7 @@ from pathlib import Path
 from . import media
 from .codecs import aac, adpcm, g711, h264, h265, mjpeg, mp3, mpegts, opus, pcm
 from .codecs.h264 import split_nals
+from .store import Frames, Slices, Spool, map_file
 
 log = logging.getLogger(__name__)
 FORMATS = {"h264": h264, "h265": h265, "mjpeg": mjpeg, "mpegts": mpegts}
@@ -100,6 +101,8 @@ class Stream:
         self.multicast = multicast
         self._broadcast = None          # the shared multicast sender, while in use
         self.fps = fps
+        # For files these are kept on disk and read when they are sent
+        keyframes = []
         self.frames: list[list[bytes]] = []
         self._sets = {}                # NAL type -> latest parameter set
         # MJPEG pictures are cut into RTP payloads as they arrive
@@ -112,14 +115,11 @@ class Stream:
         if container:
             self.frames = container.frames
             if self._jpeg:
-                self.frames = [self._jpeg(frame[0]) for frame in self.frames]
+                self.frames = self._packed(frame[0] for frame in self.frames)
             self._shown, self._sent = container.shown, container.sent
             self._length = container.duration
-            for frame in self.frames:
-                for nal in frame:
-                    kind = self.format.nal_type(nal)
-                    if kind in self.format.PARAMETER_SETS:
-                        self._sets.setdefault(kind, nal)
+            self._sets.update(container.sets)
+            keyframes = container.keyframes
             if self.parameter_sets is None:
                 raise ValueError(f"no decoder settings found in {file}")
             if container.audio:
@@ -127,30 +127,56 @@ class Stream:
                 self.audio_codec = getattr(container.audio, "codec", "aac")
         elif file is not None and self._ts:
             ts = mpegts.load(file)     # each "frame" is one RTP payload
-            self.frames = [[payload] for payload in ts.payloads]
+            self.frames = Frames(ts.payloads)
+            for _ in range(len(ts.payloads)):
+                self.frames.add(1)
             self._shown = self._sent = ts.times
             self._length = ts.duration
             self._counts = ts.counts
         elif file is not None and self._jpeg:
-            self.frames = [self._jpeg(jpeg) for jpeg in mjpeg.read_file(file)]
+            self.frames = self._packed(mjpeg.read_file(file))
             if not self.frames:
                 raise ValueError(f"no video frames in {file}")
         elif file is not None:
-            nals = split_nals(Path(file).read_bytes())
-            for nal in nals:
-                kind = self.format.nal_type(nal)
-                if kind in self.format.PARAMETER_SETS:
-                    self._sets.setdefault(kind, nal)
+            data = map_file(file)
+            spans = list(h264.nal_spans(data))
+            for start, size in spans:
+                kind = self.format.nal_type(data[start:start + 1])
+                if kind in self.format.PARAMETER_SETS and kind not in self._sets:
+                    self._sets[kind] = data[start:start + size]
             if self.parameter_sets is None:
                 raise ValueError(f"no decoder settings found: is this a raw {self.format.NAME} file?")
-            self.frames = self.format.split_frames(nals)
+            nals = Slices(data)
+            self.frames = Frames(nals)
+            # A frame's NAL units are told apart by their first few bytes
+            head = lambda span: data[span[0]:span[0] + min(span[1], 3)]
+            keyframes = []
+            for frame in self.format.split_frames(spans, head):
+                if any(self.format.is_keyframe(head(span)) for span in frame):
+                    keyframes.append(len(self.frames))
+                for start, size in frame:
+                    nals.add(start, size)
+                self.frames.add(len(frame))
             if not self.frames:
                 raise ValueError(f"no video frames in {file}")
-        # Frame numbers where decoding can start
-        self.keyframes = [i for i, frame in enumerate(self.frames)
-                          if any(self.format.is_keyframe(nal) for nal in frame)]
+        # Frame numbers where decoding can start; every MJPEG picture is one
         if file is not None and self._ts:
-            self.keyframes = ts.keyframes
+            keyframes = ts.keyframes
+        elif self._jpeg:
+            keyframes = list(range(len(self.frames)))
+        self.keyframes = keyframes
+
+    def _packed(self, pictures) -> Frames:
+        """Cut MJPEG pictures into RTP payloads, kept on disk."""
+        spool = Spool()
+        frames = Frames(spool.pieces)
+        for picture in pictures:
+            payloads = self._jpeg(picture)
+            for payload in payloads:
+                spool.add(payload)
+            frames.add(len(payloads))
+        spool.close()
+        return frames
 
     @property
     def parameter_sets(self) -> list[bytes] | None:

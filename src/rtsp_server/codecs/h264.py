@@ -22,6 +22,23 @@ def split_nals(data: bytes) -> list[bytes]:
     return [part for part in parts if part]
 
 
+def nal_spans(data):
+    """(start, size) of each NAL unit: split_nals() without copying them."""
+    end = len(data)
+    mark = data.find(b"\x00\x00\x01")
+    start = 0
+    while True:
+        stop = end if mark < 0 else mark
+        while stop > start and data[stop - 1] == 0:
+            stop -= 1
+        if stop > start:
+            yield start, stop - start
+        if mark < 0:
+            return
+        start = mark + 3
+        mark = data.find(b"\x00\x00\x01", start)
+
+
 def is_keyframe(nal: bytes) -> bool:
     return nal_type(nal) == NAL_IDR
 
@@ -56,15 +73,17 @@ def sdp_lines(sets: list[bytes]) -> list[str]:
         f"sprop-parameter-sets={encoded}",
     ]
 
-def split_frames(nals: list[bytes]) -> list[list[bytes]]:
+def split_frames(nals, head=lambda nal: nal) -> list[list]:
+    """Group NAL units into frames. head(item) gives an item's first bytes."""
     frames, current, has_picture = [], [], False
-    for nal in nals:
+    for item in nals:
+        nal = head(item)
         kind = nal_type(nal)
         is_picture = kind in (1, 5)
         if has_picture and (kind in (6, 7, 8, 9) or (is_picture and nal[1] & 0x80)):
             frames.append(current)
             current, has_picture = [], False
-        current.append(nal)
+        current.append(item)
         has_picture = has_picture or is_picture
     if has_picture:
         frames.append(current)

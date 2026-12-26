@@ -5,7 +5,8 @@ the sound has 16000 samples a second, and each byte holds two of them.
 """
 import math
 from dataclasses import dataclass
-from pathlib import Path
+
+from ..store import Chunks, map_file, total_size
 
 FRAMES_PER_SECOND = 50                 # one packet for every 20 ms
 # our name -> bits in each tick of the 8000 Hz clock
@@ -28,7 +29,7 @@ class ADPCMAudio:
 
     @property
     def duration(self) -> float:
-        return sum(map(len, self.frames)) * 8 / BITS[self.codec] / self.sample_rate
+        return total_size(self.frames) * 8 / BITS[self.codec] / self.sample_rate
 
     def start(self, index: int) -> float:
         return index * self.frame_duration
@@ -56,19 +57,24 @@ def reorder(data: bytes, bits: int) -> bytes:
     return bytes(out)
 
 
+def packet_size(codec: str) -> int:
+    return 8000 // FRAMES_PER_SECOND * BITS[codec] // 8
+
+
 def parse(data: bytes, codec: str) -> ADPCMAudio:
     bits = BITS[codec]
     if len(data) * 8 % bits:
         raise ValueError(f"{codec} audio must come in whole samples ({bits} bytes hold 8)")
-    size = 8000 // FRAMES_PER_SECOND * bits // 8
+    size = packet_size(codec)
     return ADPCMAudio(codec, [data[i:i + size] for i in range(0, len(data), size)])
 
 
 def load(file: str, codec: str) -> ADPCMAudio:
     """A file of raw samples. A cut-off last sample is ignored."""
-    data = Path(file).read_bytes()
-    while data and len(data) * 8 % BITS[codec]:
-        data = data[:-1]
-    if not data:
+    data = map_file(file)
+    size = len(data)
+    while size and size * 8 % BITS[codec]:
+        size -= 1
+    if not size:
         raise ValueError(f"no audio in {file}")
-    return parse(data, codec)
+    return ADPCMAudio(codec, Chunks(data, 0, size, packet_size(codec)))

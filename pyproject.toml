@@ -23,6 +23,8 @@ testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config"]
 filterwarnings = ["error"]
 xfail_strict = true
+# Some tests write large files: do not keep them after a passing run
+tmp_path_retention_policy = "failed"
 
 [tool.coverage.run]
 source = ["rtsp_server"]

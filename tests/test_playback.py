@@ -65,11 +65,12 @@ def test_frames_are_paced_in_real_time(make_server, write, connect):
     frames = collect(client, 76)
     taken = frames[-1][0].arrived - frames[0][0].arrived
     assert 1.5 - 0.1 < taken < 1.5 + 0.3
-    gaps = sorted(b[0].arrived - a[0].arrived for a, b in zip(frames, frames[1:]))
-    # The typical gap shows the pacing. One or two late ones only show that the
-    # computer was busy, so the longest is allowed much more.
-    assert 0.012 < gaps[len(gaps) // 2] < 0.028, "frames are not evenly spaced"
-    assert gaps[-1] < 0.5, "the stream stalled"
+    # Windows timers tick every 15.6 ms (with Python before 3.13, asyncio also
+    # rounds to them), so single frames go early or late. Judge five at a time.
+    spans = sorted(b[0].arrived - a[0].arrived for a, b in zip(frames, frames[5:]))
+    assert 0.07 < spans[len(spans) // 2] < 0.13, "frames are not paced"
+    gaps = [b[0].arrived - a[0].arrived for a, b in zip(frames, frames[1:])]
+    assert max(gaps) < 0.5, "the stream stalled"
 
 
 @pytest.mark.parametrize("transport", ["tcp", "udp"])

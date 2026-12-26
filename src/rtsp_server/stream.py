@@ -1,4 +1,5 @@
 import logging
+import math
 import time
 from bisect import bisect_right
 from pathlib import Path
@@ -32,6 +33,8 @@ class Stream:
             raise ValueError("audio_channels must be 1 or 2, and audio_rate at least 1000")
         if audio_codec == "opus" and audio_channels not in (1, 2):
             raise ValueError("audio_channels must be 1 or 2")
+        if not (math.isfinite(fps) and fps > 0):
+            raise ValueError(f"fps must be a number above 0, not {fps}")
         container = None               # set for MP4, MKV and the like
         if file is not None:
             if not Path(file).is_file():
@@ -256,11 +259,12 @@ class Stream:
         if not audio.frames:
             return
         if timestamp is None:
-            # Frames are evenly spaced. Only jump to the clock after a gap or
-            # a large drift, so uneven calls do not make the sound stutter.
+            # Frames are evenly spaced. Only jump ahead to the clock after a gap,
+            # so uneven calls do not make the sound stutter. Never jump back:
+            # after a burst the sound simply runs on from where it was.
             now = time.monotonic() - max(0, audio.duration - audio.frame_duration)
             timestamp = self._next_audio
-            if timestamp is None or abs(timestamp - now) > 0.5:
+            if timestamp is None or now - timestamp > 0.5:
                 timestamp = now
         self._next_audio = timestamp + audio.duration
         self._server._call(self._deliver_audio, audio, timestamp)

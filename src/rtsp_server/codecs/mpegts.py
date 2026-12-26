@@ -121,11 +121,15 @@ def load(file: str) -> TSFile:
 
     # Where in the file each frame begins, and when it is decoded and shown
     stamps, starts, shown = [], [], []
+    others = {}                        # stream number -> display times of sound etc.
     with av.open(file, format="mpegts") as container:
         video = container.streams.video[0] if container.streams.video else None
         main = video or container.streams[0]
-        for packet in container.demux(main):
-            if packet.size and packet.pos is not None and packet.dts is not None:
+        sounds = [s for s in container.streams.audio if s is not main]
+        for packet in container.demux([main, *sounds]):
+            if packet.stream is not main and packet.size and packet.pts is not None:
+                others.setdefault(packet.stream.index, []).append(float(packet.pts * packet.time_base))
+            elif packet.size and packet.pos is not None and packet.dts is not None:
                 stamps.append((packet.pos, float(packet.dts * packet.time_base)))
                 shown.append(float((packet.pts or packet.dts) * packet.time_base))
                 if video and packet.is_keyframe:
@@ -156,8 +160,11 @@ def load(file: str) -> TSFile:
         latest = max(latest, at_a + share * (at_b - at_a) - first)
         times.append(latest)
 
-    span = max(shown) - min(shown)
-    duration = max(span * len(shown) / (len(shown) - 1), times[-1] + 0.001)
+    # A pass lasts as long as its longest part, or the sound of the next pass
+    # would start before this one's has ended
+    lengths = [(max(t) - min(t)) * len(t) / (len(t) - 1)
+               for t in (shown, *others.values()) if len(t) > 1]
+    duration = max(*lengths, times[-1] + 0.001)
     keyframes = [offsets.index(start) for start in sorted(set(starts))]
     counts = Counter((data[i + 1] & 0x1F) << 8 | data[i + 2]
                      for i in range(0, len(data), PACKET) if data[i + 3] & 0x10)

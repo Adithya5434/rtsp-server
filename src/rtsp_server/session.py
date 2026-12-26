@@ -49,7 +49,9 @@ class Track:
 
     def close(self) -> None:
         for transport in self.udp or ():
-            transport.close()
+            # close() waits for a packet still being sent, and on Windows that
+            # can leave the socket open for good
+            transport.abort()
 
 
 @dataclass(eq=False)                  # eq=False lets a session be stored in a set

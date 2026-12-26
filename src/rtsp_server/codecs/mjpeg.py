@@ -12,6 +12,7 @@ PAYLOAD_TYPE = 26                      # fixed number for JPEG
 MARKS_FRAMES = True
 PARAMETER_SETS = ()                    # every picture carries its own settings
 RTP_HEADER = 12
+RESTART_HEADER = 4
 
 
 def nal_type(payload: bytes) -> int:
@@ -43,6 +44,30 @@ def picture_size(jpeg: bytes) -> tuple[int, int] | None:
             return int.from_bytes(jpeg[start + 7:start + 9], "big"), height
         start += 2 + int.from_bytes(jpeg[start + 2:start + 4], "big")
     return None
+
+
+def restart_interval(jpeg: bytes) -> int:
+    """How often the picture has restart markers (its DRI segment); 0 for never."""
+    start = 2
+    while start + 6 <= len(jpeg) and jpeg[start] == 0xFF and jpeg[start + 1] != 0xDA:
+        if jpeg[start + 1] == 0xFF:    # padding before a marker
+            start += 1
+            continue
+        if jpeg[start + 1] == 0xDD:
+            return int.from_bytes(jpeg[start + 4:start + 6], "big")
+        start += 2 + int.from_bytes(jpeg[start + 2:start + 4], "big")
+    return 0
+
+
+def add_restart_header(payload: bytes, interval: int) -> bytes:
+    """Tell the player about restart markers (RFC 2435 section 3.1.7).
+
+    FFmpeg sends the markers but never says so, which breaks the picture. The
+    type goes up by 64, and 4 bytes follow the main header. 0xFFFF means the
+    packets were not cut at the markers, so the frame is to be joined whole.
+    """
+    header = interval.to_bytes(2, "big") + b"\xff\xff"
+    return payload[:4] + bytes([payload[4] | 64]) + payload[5:8] + header + payload[8:]
 
 
 class _Sink:
@@ -79,7 +104,7 @@ class Packetizer:
         # again whenever the pictures change size
         if size != self._size:
             self._output = self._av.open(self._sink, "w", format="rtp",
-                                         buffer_size=MAX_PAYLOAD + RTP_HEADER)
+                                         buffer_size=MAX_PAYLOAD + RTP_HEADER - RESTART_HEADER)
             self._video = self._output.add_mux_stream("mjpeg", width=size[0], height=size[1])
             self._size = size
         packet = self._av.Packet(jpeg)
@@ -97,6 +122,9 @@ class Packetizer:
                     if not 200 <= data[1] <= 204]
         if not payloads:
             raise error
+        interval = restart_interval(jpeg)
+        if interval:
+            payloads = [add_restart_header(payload, interval) for payload in payloads]
         return payloads
 
 

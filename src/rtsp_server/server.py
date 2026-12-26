@@ -191,6 +191,10 @@ class RTSPServer:
                               request.uri, nonce, self.username, self.password):
                 return Response(401, {"WWW-Authenticate": auth.challenge(nonce)})
 
+        try:
+            urlsplit(request.uri)
+        except ValueError:             # such as "rtsp://["
+            return Response(400)
         session = self._find_session(request)    # also marks it as alive
         if request.method == "OPTIONS":
             return Response(200, {"Public": "OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, GET_PARAMETER"})

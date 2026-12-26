@@ -7,16 +7,16 @@ from dataclasses import dataclass
 from .codecs import aac, adpcm, g711, mp3, opus, pcm
 from .codecs.h264 import split_nals
 
-EXTENSIONS = (".mp4", ".m4v", ".mov", ".mkv", ".webm")
-VIDEO_CODECS = {"h264": "h264", "hevc": "h265"}     # FFmpeg's name -> ours
+EXTENSIONS = (".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi")
+VIDEO_CODECS = {"h264": "h264", "hevc": "h265", "mjpeg": "mjpeg"}   # FFmpeg's -> ours
 PCM_CODECS = {"pcm_s16le": "l16", "pcm_s24le": "l24"}
 G711_CODECS = {"pcm_alaw": "pcma", "pcm_mulaw": "pcmu"}
 
 
 @dataclass
 class Media:
-    codec: str                         # "h264" or "h265"
-    frames: list[list[bytes]]          # NAL units, in the order they are decoded
+    codec: str                         # "h264", "h265" or "mjpeg"
+    frames: list[list[bytes]]          # NAL units (MJPEG: one JPEG), in decode order
     shown: list[float]                 # when each frame is displayed, in seconds
     sent: list[float]                  # when to send it: never later than shown
     duration: float
@@ -58,11 +58,13 @@ def load(file: str, with_audio: bool = True) -> Media:
         codec = VIDEO_CODECS.get(video.codec_context.name)
         if codec is None:
             raise ValueError(f"unsupported video codec {video.codec_context.name!r} in {file}; "
-                             "convert it to H.264 or H.265")
+                             "convert it to H.264, H.265 or MJPEG")
         sound = container.streams.audio[0] if with_audio and container.streams.audio else None
 
         # MP4 and MKV keep NAL units with lengths; we need start codes (Annex B)
-        converter = av.BitStreamFilterContext(f"{video.codec_context.name}_mp4toannexb", video)
+        converter = None
+        if codec != "mjpeg":
+            converter = av.BitStreamFilterContext(f"{video.codec_context.name}_mp4toannexb", video)
         frames, shown, packets, lengths = [], [], [], []
         for packet in container.demux([s for s in (video, sound) if s]):
             if not packet.size:
@@ -70,8 +72,8 @@ def load(file: str, with_audio: bool = True) -> Media:
             if packet.stream.type == "video":
                 when = packet.pts if packet.pts is not None else packet.dts
                 time = float(when * packet.time_base)
-                for converted in converter.filter(packet):
-                    nals = split_nals(bytes(converted))
+                for converted in converter.filter(packet) if converter else [packet]:
+                    nals = split_nals(bytes(converted)) if converter else [bytes(converted)]
                     if nals:
                         frames.append(nals)
                         shown.append(time)

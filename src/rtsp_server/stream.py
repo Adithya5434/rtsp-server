@@ -1,14 +1,17 @@
+import logging
 import time
 from bisect import bisect_right
 from pathlib import Path
 
 from . import media
-from .codecs import aac, adpcm, g711, h264, h265, mp3, opus, pcm
+from .codecs import aac, adpcm, g711, h264, h265, mjpeg, mp3, opus, pcm
 from .codecs.h264 import split_nals
 
-FORMATS = {"h264": h264, "h265": h265}
+log = logging.getLogger(__name__)
+FORMATS = {"h264": h264, "h265": h265, "mjpeg": mjpeg}
 EXTENSIONS = {".h264": "h264", ".264": "h264",
-              ".h265": "h265", ".265": "h265", ".hevc": "h265"}
+              ".h265": "h265", ".265": "h265", ".hevc": "h265",
+              ".mjpeg": "mjpeg", ".mjpg": "mjpeg"}
 AUDIO_CODECS = ("aac", "pcma", "pcmu", "l16", "l24", "opus", "mp3", "g726", *adpcm.BITS)
 # Any other audio file is read as AAC
 AUDIO_EXTENSIONS = {".al": "pcma", ".alaw": "pcma", ".pcma": "pcma",
@@ -92,12 +95,16 @@ class Stream:
         self.fps = fps
         self.frames: list[list[bytes]] = []
         self._sets = {}                # NAL type -> latest parameter set
+        # MJPEG pictures are cut into RTP payloads as they arrive
+        self._jpeg = mjpeg.Packetizer() if codec == "mjpeg" else None
         self._server = server
         self._viewers = set()          # sessions that are playing
         # Container files say when each frame is shown; raw files do not
         self._shown = self._sent = self._length = None
         if container:
             self.frames = container.frames
+            if self._jpeg:
+                self.frames = [self._jpeg(frame[0]) for frame in self.frames]
             self._shown, self._sent = container.shown, container.sent
             self._length = container.duration
             for frame in self.frames:
@@ -110,6 +117,10 @@ class Stream:
             if container.audio:
                 self.audio, self.has_audio = container.audio, True
                 self.audio_codec = getattr(container.audio, "codec", "aac")
+        elif file is not None and self._jpeg:
+            self.frames = [self._jpeg(jpeg) for jpeg in mjpeg.read_file(file)]
+            if not self.frames:
+                raise ValueError(f"no video frames in {file}")
         elif file is not None:
             nals = split_nals(Path(file).read_bytes())
             for nal in nals:
@@ -256,7 +267,14 @@ class Stream:
         session.need_keyframe = True
 
     def _deliver(self, data: bytes, when: float) -> None:
-        nals = split_nals(data)
+        if self._jpeg:                 # one call is one picture
+            try:
+                nals = self._jpeg(data)
+            except ValueError as error:
+                log.warning("%s: %s", self.path, error)
+                return
+        else:
+            nals = split_nals(data)
         if not nals:
             return
         for nal in nals:               # remember the decoder settings for DESCRIBE

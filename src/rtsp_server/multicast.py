@@ -59,7 +59,7 @@ class Broadcast:
                 if number == AUDIO:
                     rtp = RTPSender(stream.audio.payload_type, stream.audio.sample_rate)
                 else:
-                    rtp = RTPSender()
+                    rtp = RTPSender(stream.format.PAYLOAD_TYPE)
                 port = broadcast.port_of(number)
                 broadcast.session.tracks[number] = Track(
                     None, rtp, udp=await _open_pair(interface, ttl),

@@ -22,3 +22,6 @@ test.h264
 *.mp3
 *.g722
 *.g726
+*.mjpeg
+*.mjpg
+*.avi

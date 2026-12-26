@@ -5,6 +5,7 @@ h265.py offers the same names, so the rest of the server works with either.
 import base64
 
 NAME = "H.264"
+PAYLOAD_TYPE = 96
 NAL_IDR = 5
 NAL_SPS = 7
 NAL_PPS = 8

@@ -30,7 +30,7 @@ class Track:
     def send(self, packet: bytes) -> None:
         if self.udp:
             self.udp[0].sendto(packet, self.address)
-        else:
+        elif not self.writer.is_closing():   # the viewer may just have left
             prefix = struct.pack("!cBH", b"$", self.channels[0], len(packet))
             self.writer.write(prefix + packet)
 
@@ -43,7 +43,7 @@ class Track:
         report = self.rtp.report()
         if self.udp:
             self.udp[1].sendto(report, self.rtcp_address)
-        else:                          # second interleaved channel
+        elif not self.writer.is_closing():   # second interleaved channel
             prefix = struct.pack("!cBH", b"$", self.channels[1], len(report))
             self.writer.write(prefix + report)
 

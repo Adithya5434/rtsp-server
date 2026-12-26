@@ -7,6 +7,7 @@ import base64
 from .h264 import split_nals          # start codes are the same as in H.264
 
 NAME = "H.265"
+PAYLOAD_TYPE = 96
 NAL_VPS = 32
 NAL_SPS = 33
 NAL_PPS = 34

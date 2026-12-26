@@ -1,12 +1,12 @@
 # rtsp-server
 
-A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264 and H.265 video, with AAC, Opus, MP3, G.711, G.722, G.726 or uncompressed audio, to players such as ffplay, mpv and VLC, and has no dependencies outside the standard library (reading MP4 and MKV files is an optional extra).
+A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264, H.265 and MJPEG video, with AAC, Opus, MP3, G.711, G.722, G.726 or uncompressed audio, to players such as ffplay, mpv and VLC, and has no dependencies outside the standard library (reading MP4 and MKV files is an optional extra).
 
 > Early version (0.x). The API may change.
 
 ## Features
 
-- Stream an H.264 or H.265 file, or send frames from your own code
+- Stream an H.264, H.265 or MJPEG file, or send frames from your own code
 - Play, pause and seek (seeking works on files)
 - AAC, Opus, MP3, G.711, G.722, G.726, L16 or L24 audio, from a file or from your own code
 - RTP over UDP or over the RTSP TCP connection
@@ -21,7 +21,7 @@ Python 3.10 or newer is needed.
 pip install rtsp-server
 ```
 
-To serve MP4 or MKV files, also install PyAV:
+Some formats also need PyAV: MJPEG, MP4, MKV, MOV, WebM and AVI files, MP3 (files and live), and WAV files holding G.722, G.726 or G.711. To install it too:
 
 ```
 pip install "rtsp-server[files]"
@@ -49,7 +49,7 @@ An MP4, MKV, MOV or WebM file works directly, with its sound (needs `[files]`, s
 server.add_stream("/test", file="movie.mp4")
 ```
 
-The video in it must be H.264 or H.265, and the audio AAC-LC, Opus, MP3, G.711, G.722, G.726 or PCM. Nothing is converted. `fps` is not needed, since the file has its own timing, and B-frames are fine. The whole file is read into memory.
+The video in it must be H.264, H.265 or MJPEG, and the audio AAC-LC, Opus, MP3, G.711, G.722, G.726 or PCM. Nothing is converted. `fps` is not needed, since the file has its own timing, and B-frames are fine. The whole file is read into memory.
 
 Otherwise the file must be raw H.264 (`.h264`) or H.265 (`.h265`, `.hevc`) in Annex B form, not MP4. Set `fps` to match the video exactly, or sound and picture drift apart (for 29.97 use `fps=30000/1001`). To convert a video with ffmpeg:
 
@@ -63,46 +63,39 @@ For H.265:
 ffmpeg -i input.mp4 -an -c:v libx265 -pix_fmt yuv420p -x265-params bframes=0:keyint=25 -r 25 -f hevc video.h265
 ```
 
+MJPEG (what many webcams produce) needs `[files]`. A raw `.mjpeg` file is JPEG pictures one after another; set `fps` for it:
+
+```
+ffmpeg -i input.mp4 -an -c:v mjpeg -huffman default -pix_fmt yuvj420p -q:v 5 -f mjpeg video.mjpeg
+```
+
+The pictures must be baseline JPEG, 4:2:0 or 4:2:2, use the standard Huffman tables and be at most 2040 pixels a side. Make width and height multiples of 8, or players may show a few extra pixels at the edges. It needs far more bandwidth than H.264.
+
 Viewers can seek in files, but not in live streams. Playback starts at the keyframe at or before the requested time, so the file's keyframe spacing (`-g` above) sets how precise that is.
 
-To add sound, give an AAC file (ADTS form, `.aac`) as well:
+To add sound to a raw video file, give an audio file as well:
 
 ```python
 server.add_stream("/test", file="video.h264", audio="sound.aac")
 ```
 
-```
-ffmpeg -i input.mp4 -vn -c:a aac -f adts sound.aac
-```
+The file name picks the format:
 
-G.711 (the usual sound of IP cameras and phones: mono, 8000 samples a second) works too. The file name picks the law, `.al` for PCMA and `.ul` for PCMU:
+| Sound | File | Needs `[files]` | Make it with `ffmpeg -i input.mp4 -vn ...` |
+|---|---|---|---|
+| AAC-LC | `.aac` (ADTS) | no | `-c:a aac -f adts sound.aac` |
+| Opus | `.opus`, `.ogg` | no | `-c:a libopus sound.opus` |
+| MP3 | `.mp3` | yes | `-c:a libmp3lame sound.mp3` |
+| Uncompressed, 16 bit (L16) or 24 bit (L24) | `.wav` | no | `-c:a pcm_s16le sound.wav` |
+| G.711 PCMA | `.al` | no | `-ac 1 -ar 8000 -f alaw sound.al` |
+| G.711 PCMU | `.ul` | no | `-ac 1 -ar 8000 -f mulaw sound.ul` |
+| G.722 | `.g722` | no | `-ac 1 -ar 16000 -f g722 sound.g722` |
+| G.726, 32 kbit/s | `.g726` | no | `-ac 1 -ar 8000 -c:a g726le -b:a 32k -f g726le sound.g726` |
 
-```
-ffmpeg -i input.mp4 -vn -ac 1 -ar 8000 -f alaw sound.al
-ffmpeg -i input.mp4 -vn -ac 1 -ar 8000 -f mulaw sound.ul
-```
-
-For uncompressed audio give a WAV file with 16 bit (L16) or 24 bit (L24) samples, mono or stereo. It keeps full quality but uses much more bandwidth, about 1.5 Mbps for 16 bit stereo at 48,000 Hz:
-
-```
-ffmpeg -i input.mp4 -vn -c:a pcm_s16le sound.wav
-```
-
-Opus works from an Ogg file (`.opus` or `.ogg`), mono or stereo:
-
-```
-ffmpeg -i input.mp4 -vn -c:a libopus sound.opus
-```
-
-G.722, G.726 and MP3 work too. Raw `.g722` and `.g726` files need nothing extra (`.g726` is taken as 32 kbit/s, packed as `g726le`); `.mp3` files and WAV files holding G.722 or G.726 need `[files]`:
-
-```
-ffmpeg -i input.mp4 -vn -ac 1 -ar 16000 -f g722 sound.g722
-ffmpeg -i input.mp4 -vn -ac 1 -ar 8000 -c:a g726le -b:a 32k -f g726le sound.g726
-ffmpeg -i input.mp4 -vn -c:a libmp3lame sound.mp3
-```
-
-The video sets the length: longer audio is cut off, and shorter audio leaves silence.
+- WAV files holding G.722, G.726 or G.711 also work, with `[files]`.
+- Uncompressed audio keeps full quality but uses much more bandwidth: about 1.5 Mbps for 16 bit stereo at 48,000 Hz.
+- G.711 and G.726 sound like a phone call, and G.722 is clearer but mono.
+- The video sets the length: longer audio is cut off, and shorter audio leaves silence.
 
 ## Send frames yourself
 
@@ -118,6 +111,8 @@ server.stop()
 ```
 
 Frames must already be encoded in the stream's codec, `h264` or `h265` (raw images will not work), with start codes and without B-frames. A new viewer waits for the next keyframe, so send one every second or two, with the parameter sets (SPS and PPS, plus VPS for H.265) before the first. Viewers cannot connect until these have arrived.
+
+For MJPEG use `codec="mjpeg"` (needs `[files]`) and pass `send_frame()` one JPEG picture at a time.
 
 For sound, add `audio_codec="aac"` and call `send_audio()` with AAC in ADTS form, one or more whole frames at a time:
 
@@ -150,7 +145,7 @@ See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/ma
 | Call | What it does |
 |---|---|
 | `RTSPServer(host="127.0.0.1", port=8554, session_timeout=60, username=None, password=None)` | Creates a server |
-| `server.add_stream(path, file=None, codec=None, loop=True, fps=25, audio=None, audio_codec=None, multicast=False, audio_rate=48000, audio_channels=2)` | Adds a stream and returns it. Without `file`, give `codec="h264"` or `"h265"` |
+| `server.add_stream(path, file=None, codec=None, loop=True, fps=25, audio=None, audio_codec=None, multicast=False, audio_rate=48000, audio_channels=2)` | Adds a stream and returns it. Without `file`, give `codec="h264"`, `"h265"` or `"mjpeg"` |
 | `server.remove_stream(path)` | Removes a stream and disconnects its viewers |
 | `server.run()` | Runs until Ctrl+C |
 | `server.start()`, `server.stop()` | Runs in the background, then stops |
@@ -207,7 +202,8 @@ ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
 - [x] L16 and L24 audio
 - [x] Opus audio
 - [x] G.722, G.726 and MP3 audio
-- [ ] MJPEG, MPEG-TS and AV1
+- [x] MJPEG video
+- [ ] MPEG-TS and AV1
 - [x] Multicast
 - [ ] Recording
 

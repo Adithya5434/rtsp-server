@@ -214,7 +214,8 @@ class RTSPServer:
             address = writer.get_extra_info("sockname")[0]
             body = build_sdp(path, stream.format.sdp_lines(stream.parameter_sets), address, stream.duration,
                              stream.audio.sdp_lines() if stream.audio else None,
-                             stream.audio.payload_type if stream.audio else 97)
+                             stream.audio.payload_type if stream.audio else 97,
+                             stream.format.PAYLOAD_TYPE)
             return Response(200, headers, body)
 
         if request.method == "SETUP":
@@ -260,7 +261,7 @@ class RTSPServer:
         if number == AUDIO:
             media = Track(writer, RTPSender(stream.audio.payload_type, stream.audio.sample_rate))
         else:
-            media = Track(writer, RTPSender())
+            media = Track(writer, RTPSender(stream.format.PAYLOAD_TYPE))
         session = session or Session(stream, writer)
         if kind == "tcp":
             media.channels = (first, second)

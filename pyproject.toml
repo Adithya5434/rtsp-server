@@ -13,4 +13,4 @@ dependencies = []
 
 [project.optional-dependencies]
 # MP4, MKV and other container files
-files = ["av>=12"]
+files = ["av>=17"]

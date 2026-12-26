@@ -216,7 +216,6 @@ ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
 - [x] MPEG-TS
 - [ ] AV1
 - [x] Multicast
-- [ ] Recording
 
 ## License
 

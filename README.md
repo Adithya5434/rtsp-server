@@ -1,12 +1,13 @@
 # rtsp-server
 
-A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264, H.265, MJPEG and MPEG-TS, with AAC, Opus, MP3, G.711, G.722, G.726 or uncompressed audio, to players such as ffplay, mpv and VLC, and has no dependencies outside the standard library (reading MP4 and MKV files is an optional extra).
+A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264, H.265, MJPEG and MPEG-TS, with AAC, Opus, MP3, G.711, G.722, G.726 or uncompressed audio, to players such as ffplay, mpv and VLC, and has no dependencies outside the standard library (some formats need PyAV, an optional extra).
 
 > Early version (0.x). The API may change.
 
 ## Features
 
-- Stream an H.264, H.265 or MJPEG file, or send frames from your own code
+- Stream H.264, H.265, MJPEG or MPEG-TS, from a file or from your own code
+- Read MP4, MKV, MOV, WebM and AVI files directly
 - Play, pause and seek (seeking works on files)
 - AAC, Opus, MP3, G.711, G.722, G.726, L16 or L24 audio, from a file or from your own code
 - RTP over UDP or over the RTSP TCP connection
@@ -77,8 +78,6 @@ An MPEG transport stream (`.ts`, 188-byte packets) is sent as it is, with whatev
 ffmpeg -i input.mp4 -c:v libx264 -g 25 -c:a aac -f mpegts video.ts
 ```
 
-The times inside a transport stream start over when the file loops, so some players stutter there.
-
 Viewers can seek in files, but not in live streams. Playback starts at the keyframe at or before the requested time, so the file's keyframe spacing (`-g` above) sets how precise that is.
 
 To add sound to a raw video file, give an audio file as well:
@@ -146,6 +145,8 @@ For Opus use `audio_codec="opus"` (with `audio_channels=1` for mono) and pass `s
 
 For `"g722"` or `"g726"` (also `"g726-16"`, `"g726-24"`, `"g726-40"`) pass encoded bytes. For `"mp3"` (needs `[files]`) pass pieces of an MP3 stream, cut anywhere.
 
+Send live audio at the speed it was recorded. If it arrives faster than that, its timestamps run ahead of the video.
+
 Viewers cannot connect until the video settings (and for AAC, the first audio) have arrived. If your source gives capture times, pass them as `timestamp` to both methods (seconds, on the same clock) for exact sync. [examples/live_audio.py](https://github.com/Adithya5434/rtsp-server/blob/main/examples/live_audio.py) feeds two files in as if they were live.
 
 See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/main/examples/live_stream.py) for a complete example.
@@ -203,12 +204,14 @@ ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
 
 ## Tests
 
+From a copy of the repository:
+
 ```
 pip install -e ".[test]"
 pytest
 ```
 
-The tests that use ffmpeg are skipped if it is not installed. A test marked `xfail` records a known bug.
+The tests that use ffmpeg are skipped if it is not installed.
 
 ## TODO
 

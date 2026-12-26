@@ -1,3 +1,4 @@
+import copy
 import logging
 import math
 import time
@@ -7,7 +8,7 @@ from pathlib import Path
 from . import media
 from .codecs import aac, adpcm, g711, h264, h265, mjpeg, mp3, mpegts, opus, pcm
 from .codecs.h264 import split_nals
-from .store import Frames, Slices, Spool, map_file
+from .store import Frames, Slices, Spool, keep_in_memory, map_file
 
 log = logging.getLogger(__name__)
 FORMATS = {"h264": h264, "h265": h265, "mjpeg": mjpeg, "mpegts": mpegts}
@@ -22,45 +23,110 @@ AUDIO_EXTENSIONS = {".al": "pcma", ".alaw": "pcma", ".pcma": "pcma",
 
 
 class Stream:
-    def __init__(self, path: str, file: str | None = None, codec: str | None = None,
-                 loop: bool = True, fps: float = 25, server=None, audio: str | None = None,
+    def __init__(self, path: str, codec: str | None = None, server=None,
                  audio_codec: str | None = None, multicast: bool = False,
                  audio_rate: int = 48000, audio_channels: int = 2):
-        if audio is not None and file is None:
-            raise ValueError("an audio file needs a video file; for live audio use audio_codec")
-        if audio_codec is not None and (file is not None or audio_codec not in AUDIO_CODECS):
-            raise ValueError(f"audio_codec must be one of {AUDIO_CODECS}, on a stream without a file")
+        if codec == "hevc":            # H.265's other name, as FFmpeg calls it
+            codec = "h265"
+        if codec is not None and codec not in FORMATS:
+            raise ValueError(f"unknown codec: {codec}")
+        if audio_codec is not None:
+            if audio_codec not in AUDIO_CODECS:
+                raise ValueError(f"audio_codec must be one of {AUDIO_CODECS}")
+            if codec is None:
+                raise ValueError("live audio needs a video codec too")
+            if codec == "mpegts":
+                raise ValueError("an MPEG-TS stream carries its own sound")
         if audio_codec in pcm.WIDTHS and (audio_channels not in (1, 2) or audio_rate < 1000):
             raise ValueError("audio_channels must be 1 or 2, and audio_rate at least 1000")
         if audio_codec == "opus" and audio_channels not in (1, 2):
             raise ValueError("audio_channels must be 1 or 2")
-        if not (math.isfinite(fps) and fps > 0):
-            raise ValueError(f"fps must be a number above 0, not {fps}")
-        container = None               # set for MP4, MKV and the like
-        if file is not None:
-            if not Path(file).is_file():
-                raise FileNotFoundError(file)
-            if Path(file).suffix.lower() in media.EXTENSIONS:
-                # An audio file of its own replaces the container's sound
-                container = media.load(file, with_audio=audio is None)
-                codec = container.codec
-            codec = codec or EXTENSIONS.get(Path(file).suffix.lower())
-        if codec == "hevc":            # H.265's other name, as FFmpeg calls it
-            codec = "h265"
-        if codec == "mpegts" and (audio is not None or audio_codec is not None):
-            raise ValueError("an MPEG-TS stream carries its own sound")
-        if codec not in FORMATS:
-            raise ValueError(f"unknown or missing codec: {codec}")
-
-        self.path = path
-        self.file = file
         if audio_codec == "g726":
             audio_codec = "g726-32"    # the usual rate
+
+        self.path = path
+        self.codec = codec
+        self.format = FORMATS.get(codec)   # None until a file says what it is
         self.audio_codec = audio_codec
+        self.has_audio = audio_codec is not None
+        self.multicast = multicast
+        self.paused = False
+        self._server = server
+        self._viewers = set()          # sessions that are playing
+        self._broadcast = None          # the shared multicast sender, while in use
+        self._live = False             # set by the first send_frame()
+
+        # Filled in by set_file()
+        self.file = None
+        self.loop = True
+        self.fps = 25
+        self.frames: list[list[bytes]] = []
+        self.keyframes = []
+        self._shown = self._sent = self._length = None
+
+        # Live streaming
+        self._sets = {}                # NAL type -> latest parameter set
+        self._jpeg = mjpeg.Packetizer() if codec == "mjpeg" else None
+        self._ts = mpegts.Live() if codec == "mpegts" else None
+        self._next_audio = None        # when the next live audio frame is expected
         self._mp3 = None               # splits live MP3 into frames
         # For live AAC this stays None until the first send_audio(), which
         # brings the decoder settings. The others need none from the data.
         self.audio = None
+        if audio_codec in g711.PAYLOAD_TYPES:
+            self.audio = g711.parse(b"", audio_codec)
+        elif audio_codec in pcm.WIDTHS:
+            self.audio = pcm.parse(b"", audio_codec, audio_rate, audio_channels)
+        elif audio_codec == "opus":
+            self.audio = opus.parse(b"", audio_channels)
+        elif audio_codec in adpcm.BITS:
+            self.audio = adpcm.parse(b"", audio_codec)
+        elif audio_codec == "mp3":
+            self._mp3 = mp3.LiveMP3()
+            self.audio = mp3.MP3Audio([], [])
+
+    def set_file(self, file: str, audio: str | None = None, loop: bool = True,
+                 fps: float = 25, in_memory: bool = False) -> None:
+        """Serve a file on this stream. It is read from disk unless in_memory."""
+        if self.file is not None:
+            raise RuntimeError("this stream already has a file")
+        if self.audio_codec is not None or self._live or self._viewers:
+            raise RuntimeError("set_file() cannot be used on a live stream")
+        if not (math.isfinite(fps) and fps > 0):
+            raise ValueError(f"fps must be a number above 0, not {fps}")
+        loaded = copy.copy(self)       # if loading fails, self is untouched
+        with keep_in_memory(in_memory):
+            loaded._load(file, audio, loop, fps)
+        self.__dict__.update(loaded.__dict__)
+
+    def _load(self, file: str, audio: str | None, loop: bool, fps: float) -> None:
+        if not Path(file).is_file():
+            raise FileNotFoundError(file)
+        suffix = Path(file).suffix.lower()
+        codec = self.codec
+        container = None               # set for MP4, MKV and the like
+        if suffix in media.EXTENSIONS:
+            # An audio file of its own replaces the container's sound
+            container = media.load(file, with_audio=audio is None)
+            if codec not in (None, container.codec):
+                raise ValueError(f"the file holds {container.codec}, not {codec}")
+            codec = container.codec
+        codec = codec or EXTENSIONS.get(suffix)
+        if codec == "mpegts" and audio is not None:
+            raise ValueError("an MPEG-TS stream carries its own sound")
+        if codec not in FORMATS:
+            raise ValueError(f"unknown or missing codec: {codec}")
+
+        self.file = file
+        self.codec = codec
+        self.format = FORMATS[codec]
+        self.loop = loop
+        self.fps = fps
+        self.has_audio = audio is not None
+        self._sets = {}
+        self._jpeg = mjpeg.Packetizer() if codec == "mjpeg" else None
+        self._ts = mpegts.Live() if codec == "mpegts" else None
+
         if audio is not None and Path(audio).suffix.lower() == ".wav":
             try:
                 self.audio = pcm.load(audio)
@@ -81,35 +147,10 @@ class Stream:
                 self.audio = adpcm.load(audio, self.audio_codec)
             else:
                 self.audio = g711.load(audio, self.audio_codec)
-        elif audio_codec in g711.PAYLOAD_TYPES:
-            self.audio = g711.parse(b"", audio_codec)
-        elif audio_codec in pcm.WIDTHS:
-            self.audio = pcm.parse(b"", audio_codec, audio_rate, audio_channels)
-        elif audio_codec == "opus":
-            self.audio = opus.parse(b"", audio_channels)
-        elif audio_codec in adpcm.BITS:
-            self.audio = adpcm.parse(b"", audio_codec)
-        elif audio_codec == "mp3":
-            self._mp3 = mp3.LiveMP3()
-            self.audio = mp3.MP3Audio([], [])
-        self.has_audio = audio is not None or audio_codec is not None
-        self._next_audio = None        # when the next live audio frame is expected
-        self.codec = codec
-        self.format = FORMATS[codec]   # the h264 or h265 module
-        self.loop = loop
-        self.paused = False
-        self.multicast = multicast
-        self._broadcast = None          # the shared multicast sender, while in use
-        self.fps = fps
+
         # For files these are kept on disk and read when they are sent
         keyframes = []
         self.frames: list[list[bytes]] = []
-        self._sets = {}                # NAL type -> latest parameter set
-        # MJPEG pictures are cut into RTP payloads as they arrive
-        self._jpeg = mjpeg.Packetizer() if codec == "mjpeg" else None
-        self._ts = mpegts.Live() if codec == "mpegts" else None
-        self._server = server
-        self._viewers = set()          # sessions that are playing
         # Container files say when each frame is shown; raw files do not
         self._shown = self._sent = self._length = None
         if container:
@@ -181,6 +222,8 @@ class Stream:
     @property
     def parameter_sets(self) -> list[bytes] | None:
         """The settings a decoder needs, in order; None until all have arrived."""
+        if self.format is None:
+            return None
         kinds = self.format.PARAMETER_SETS
         if not all(kind in self._sets for kind in kinds):
             return None
@@ -252,6 +295,9 @@ class Stream:
         """
         if self.file is not None:
             raise RuntimeError("send_frame() is only for streams without a file")
+        if self.format is None:
+            raise RuntimeError("live streaming needs add_stream(path, codec=...)")
+        self._live = True
         when = time.monotonic() if timestamp is None else timestamp
         self._server._call(self._deliver, bytes(data), when)
 

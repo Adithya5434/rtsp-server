@@ -7,7 +7,7 @@ import pytest
 
 import depacketize
 import samples
-from conftest import wait_for
+from conftest import add_file, wait_for
 from rtsp_client import parse_rtp
 
 FRAMES = samples.h264_frames(100, 10)
@@ -17,8 +17,8 @@ FRAMES = samples.h264_frames(100, 10)
 def server(make_server, write):
     server = make_server()
     video = write("v.h264", samples.annexb([n for f in FRAMES for n in f]))
-    server.add_stream("/m", file=video, fps=50, multicast=True, audio=write("a.al", samples.filler(16000)))
-    server.add_stream("/plain", file=video, fps=50)
+    add_file(server, "/m", video, fps=50, multicast=True, audio=write("a.al", samples.filler(16000)))
+    add_file(server, "/plain", video, fps=50)
     return server
 
 

@@ -6,7 +6,7 @@ import time
 import pytest
 
 import samples
-from conftest import free_port, wait_for
+from conftest import add_file, free_port, wait_for
 from rtsp_client import Client
 from rtsp_server import RTSPServer
 
@@ -18,9 +18,9 @@ AUDIO = b"".join(map(samples.adts, samples.aac_frames(188)))     # about 4 secon
 @pytest.fixture
 def server(make_server, write):
     server = make_server()
-    server.add_stream("/v", file=write("v.h264", VIDEO))
-    server.add_stream("/av", file=write("av.h264", VIDEO), audio=write("a.aac", AUDIO))
-    server.add_stream("/once", file=write("once.h264", VIDEO), loop=False)
+    add_file(server, "/v", write("v.h264", VIDEO))
+    add_file(server, "/av", write("av.h264", VIDEO), audio=write("a.aac", AUDIO))
+    add_file(server, "/once", write("once.h264", VIDEO), loop=False)
     server.add_stream("/live", codec="h264")
     return server
 
@@ -182,7 +182,7 @@ def test_disconnecting_ends_the_session(server, connect):
 
 def test_silent_viewer_times_out(make_server, write, connect):
     server = make_server(session_timeout=1)
-    server.add_stream("/v", file=write("v.h264", VIDEO))
+    add_file(server, "/v", write("v.h264", VIDEO))
     client = connect(server, "/v")
     client.open("udp")
     wait_for(lambda: not server.sessions, timeout=4, what="session to time out")
@@ -191,7 +191,7 @@ def test_silent_viewer_times_out(make_server, write, connect):
 @pytest.mark.parametrize("keepalive", ["GET_PARAMETER", "OPTIONS"])
 def test_keepalive_stops_the_timeout(make_server, write, connect, keepalive):
     server = make_server(session_timeout=1)
-    server.add_stream("/v", file=write("v.h264", VIDEO))
+    add_file(server, "/v", write("v.h264", VIDEO))
     client = connect(server, "/v")
     client.open("udp")
     for _ in range(8):
@@ -202,7 +202,7 @@ def test_keepalive_stops_the_timeout(make_server, write, connect, keepalive):
 
 def test_rtcp_from_the_viewer_is_a_sign_of_life(make_server, write, connect):
     server = make_server(session_timeout=1)
-    server.add_stream("/v", file=write("v.h264", VIDEO))
+    add_file(server, "/v", write("v.h264", VIDEO))
     client = connect(server, "/v")
     client.open("tcp")
     for _ in range(8):
@@ -315,7 +315,7 @@ def test_server_survives_clients_that_vanish(server, connect):
 @pytest.fixture
 def locked(make_server, write):
     server = make_server(username="admin", password="test-only")
-    server.add_stream("/v", file=write("v.h264", VIDEO))
+    add_file(server, "/v", write("v.h264", VIDEO))
     return server
 
 
@@ -364,7 +364,7 @@ def test_start_reports_a_busy_port(make_server):
 
 def test_stop_closes_everything(make_server, write, connect):
     server = make_server()
-    server.add_stream("/v", file=write("v.h264", VIDEO))
+    add_file(server, "/v", write("v.h264", VIDEO))
     client = connect(server, "/v")
     client.open("tcp")
     client.play()
@@ -381,7 +381,7 @@ def test_stop_leaves_no_socket_open(write):
     left = 0
     for _ in range(10):                # it depends on timing, so try several times
         server = RTSPServer(port=free_port())
-        server.add_stream("/v", file=path, fps=200)
+        add_file(server, "/v", path, fps=200)
         server.start()
         clients = [Client(server.port, "/v") for _ in range(8)]
         for client in clients:
@@ -433,7 +433,7 @@ def test_hevc_is_another_name_for_h265(make_server, write, connect, with_file):
     data = samples.annexb([n for f in frames for n in f])
     server = make_server()
     if with_file:
-        stream = server.add_stream("/x", file=write("video.bin", data), codec="hevc")
+        stream = add_file(server, "/x", write("video.bin", data), codec="hevc")
     else:
         stream = server.add_stream("/x", codec="hevc")
         stream.send_frame(samples.annexb(frames[0]))
@@ -445,9 +445,9 @@ def test_hevc_is_another_name_for_h265(make_server, write, connect, with_file):
 def test_paths_are_normalised_and_unique(make_server, write):
     server = make_server(start=False)
     path = write("v.h264", VIDEO)
-    assert server.add_stream("cam/1/", file=path).path == "/cam/1"
+    assert add_file(server, "cam/1/", path).path == "/cam/1"
     with pytest.raises(ValueError, match="already exists"):
-        server.add_stream("/cam/1", file=path)
+        add_file(server, "/cam/1", path)
     server.remove_stream("cam/1")
     server.remove_stream("cam/1")      # removing nothing is fine
     assert not server.streams
@@ -470,10 +470,8 @@ def test_removing_a_stream_disconnects_its_viewers(server, connect, how):
 
 
 @pytest.mark.parametrize("options, error", [
-    (dict(), ValueError),
     (dict(codec="vp9"), ValueError),
-    (dict(file="missing.h264"), FileNotFoundError),
-    (dict(codec="h264", audio="a.aac"), ValueError),
+    (dict(audio_codec="aac"), ValueError),
     (dict(codec="h264", audio_codec="flac"), ValueError),
     (dict(codec="h264", audio_codec="l16", audio_channels=6), ValueError),
     (dict(codec="h264", audio_codec="l16", audio_rate=0), ValueError),
@@ -488,25 +486,60 @@ def test_add_stream_rejects_bad_arguments(make_server, options, error):
 
 
 @pytest.mark.parametrize("fps", [0, -25])
-def test_add_stream_rejects_a_bad_frame_rate(make_server, write, fps):
+def test_set_file_rejects_a_bad_frame_rate(make_server, write, fps):
     server = make_server(start=False)
     with pytest.raises(ValueError):
-        server.add_stream("/x", file=write("v.h264", VIDEO), fps=fps)
+        add_file(server, "/x", write("v.h264", VIDEO), fps=fps)
 
 
 @pytest.mark.parametrize("name, data", [
     ("empty.h264", b""), ("text.h264", b"not a video"), ("sets.h264", samples.annexb(FRAMES[0][:2])),
     ("video.xyz", VIDEO), ("empty.h265", b""), ("h264.h265", VIDEO),
 ])
-def test_add_stream_rejects_bad_files(make_server, write, name, data):
+def test_set_file_rejects_bad_files(make_server, write, name, data):
     server = make_server(start=False)
     with pytest.raises(ValueError):
-        server.add_stream("/x", file=write(name, data))
+        add_file(server, "/x", write(name, data))
+
+
+def test_an_empty_stream_is_not_served(make_server, connect):
+    server = make_server()
+    stream = server.add_stream("/x")
+    assert not stream.ready and stream.duration is None and stream.codec is None
+    assert connect(server, "/x").request("DESCRIBE").status == 503
+    with pytest.raises(RuntimeError, match="codec"):
+        stream.send_frame(b"x")
+
+
+def test_a_file_that_is_refused_leaves_the_stream_empty(make_server, write):
+    stream = make_server(start=False).add_stream("/x")
+    with pytest.raises(FileNotFoundError):
+        stream.set_file("missing.h264")
+    with pytest.raises(ValueError):
+        stream.set_file(write("text.h264", b"not a video"))
+    assert stream.file is None and stream.codec is None
+    stream.set_file(write("v.h264", VIDEO))
+    assert stream.ready and stream.codec == "h264"
+
+
+def test_set_file_refuses_the_wrong_stream(make_server, write):
+    server = make_server()
+    path = write("v.h264", VIDEO)
+    stream = server.add_stream("/f")
+    stream.set_file(path)
+    with pytest.raises(RuntimeError, match="already has a file"):
+        stream.set_file(path)
+    live = server.add_stream("/live", codec="h264")
+    live.send_frame(samples.annexb(FRAMES[0]))
+    with pytest.raises(RuntimeError, match="live"):
+        live.set_file(path)
+    with pytest.raises(RuntimeError, match="live"):
+        server.add_stream("/sound", codec="h264", audio_codec="aac").set_file(path)
 
 
 def test_send_methods_refuse_the_wrong_stream(make_server, write):
     server = make_server()
-    file = server.add_stream("/f", file=write("v.h264", VIDEO))
+    file = add_file(server, "/f", write("v.h264", VIDEO))
     silent = server.add_stream("/s", codec="h264")
     with pytest.raises(RuntimeError):
         file.send_frame(b"x")

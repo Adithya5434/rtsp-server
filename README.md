@@ -34,7 +34,8 @@ pip install "rtsp-server[files]"
 from rtsp_server import RTSPServer
 
 server = RTSPServer()
-server.add_stream("/test", file="video.h264", fps=25)
+stream = server.add_stream("/test")
+stream.set_file("video.h264", fps=25)
 server.run()   # until Ctrl+C
 ```
 
@@ -47,17 +48,19 @@ ffplay rtsp://127.0.0.1:8554/test
 An MP4, MKV, MOV or WebM file works directly, with its sound (needs `[files]`, see Install):
 
 ```python
-server.add_stream("/test", file="movie.mp4")
+movie = server.add_stream("/test")
+movie.set_file("movie.mp4")
 ```
 
 The video in it must be H.264, H.265 or MJPEG, and the audio AAC (LC or HE), Opus, MP3, G.711, G.722, G.726 or PCM. Nothing is converted. `fps` is not needed, since the file has its own timing, and B-frames are fine.
 
-Files of any kind stay on disk and are read as they are played, so a long movie takes little memory. Adding a stream reads the file once to find the frames. MP4, MKV and other containers are read in place too. A few formats have to be rewritten into a temporary file first, which needs free disk space: MJPEG video, `.opus` and `.ogg` files, and uncompressed, G.711, G.722 or G.726 sound inside a container. Do not change or delete a file while it is being served: remove its stream first.
+Files of any kind stay on disk and are read as they are played, so a long movie takes little memory. `set_file()` reads the file once to find the frames. MP4, MKV and other containers are read in place too. A few formats have to be rewritten into a temporary file first, which needs free disk space: MJPEG video, `.opus` and `.ogg` files, and uncompressed, G.711, G.722 or G.726 sound inside a container. Do not change or delete a file while it is being served: remove its stream first.
 
 With `in_memory=True` the file is held in memory instead:
 
 ```python
-server.add_stream("/clip", file="clip.mp4", in_memory=True)
+clip = server.add_stream("/clip")
+clip.set_file("clip.mp4", in_memory=True)
 ```
 
 Playing then never waits for the disk, and the file can be changed or deleted afterwards without affecting the stream. The cost is memory at least the size of the file, so use it for small files, or for ones on a slow or network drive.
@@ -93,7 +96,8 @@ Viewers can seek in files, but not in live streams. Playback starts at the keyfr
 To add sound to a raw video file, give an audio file as well:
 
 ```python
-server.add_stream("/test", file="video.h264", audio="sound.aac")
+stream = server.add_stream("/test")
+stream.set_file("video.h264", audio="sound.aac")
 ```
 
 The file name picks the format:
@@ -166,12 +170,13 @@ See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/ma
 | Call | What it does |
 |---|---|
 | `RTSPServer(host="127.0.0.1", port=8554, session_timeout=60, username=None, password=None)` | Creates a server |
-| `server.add_stream(path, file=None, codec=None, loop=True, fps=25, audio=None, audio_codec=None, multicast=False, audio_rate=48000, audio_channels=2)` | Adds a stream and returns it. Without `file`, give `codec="h264"`, `"h265"` (or `"hevc"`), `"mjpeg"` or `"mpegts"` |
+| `server.add_stream(path, codec=None, audio_codec=None, multicast=False, audio_rate=48000, audio_channels=2)` | Creates a stream and returns it. Then give it a file, or feed it live. Live streaming needs `codec="h264"`, `"h265"` (or `"hevc"`), `"mjpeg"` or `"mpegts"` |
+| `stream.set_file(file, audio=None, loop=True, fps=25, in_memory=False)` | Serves a file on the stream. The codec comes from the file; for an unusual extension, give `codec` to `add_stream()`. Works once, and not on a live stream |
 | `server.remove_stream(path)` | Removes a stream and disconnects its viewers |
 | `server.run()` | Runs until Ctrl+C |
 | `server.start()`, `server.stop()` | Runs in the background, then stops |
 | `server.is_running` | `True` while the server is running |
-| `stream.send_frame(data, timestamp=None)` | Sends one frame (streams without a file). `timestamp` is in seconds |
+| `stream.send_frame(data, timestamp=None)` | Sends one frame (live streams). `timestamp` is in seconds |
 | `stream.send_audio(data, timestamp=None)` | Sends audio (live streams with `audio_codec` `"aac"`, `"pcma"`, `"pcmu"`, `"l16"`, `"l24"`, `"opus"`, `"mp3"`, `"g722"` or `"g726"`) |
 | `stream.pause()`, `stream.resume()` | Stops and restarts sending to all viewers |
 | `stream.viewers` | Number of viewers playing |
@@ -184,7 +189,8 @@ With multicast the server sends each packet once, however many viewers there are
 
 ```python
 server = RTSPServer(host="0.0.0.0")
-server.add_stream("/test", file="video.h264", multicast=True)
+stream = server.add_stream("/test", multicast=True)
+stream.set_file("video.h264")
 ```
 
 The player has to ask for it (other viewers still get their own copy):

@@ -6,7 +6,7 @@ import pytest
 
 import depacketize
 import samples
-from conftest import wait_for
+from conftest import add_file, wait_for
 
 FPS, GOP = 50, 10
 FRAMES = {"h264": samples.h264_frames(100, GOP), "h265": samples.h265_frames(100, GOP)}
@@ -47,7 +47,7 @@ def steps(values):
 @pytest.mark.parametrize("codec", ["h264", "h265"])
 def test_video_arrives_exactly(make_server, write, connect, codec, transport):
     server = make_server()
-    server.add_stream("/v", file=video_file(write, codec), fps=FPS)
+    add_file(server, "/v", video_file(write, codec), fps=FPS)
     client = play(server, connect, transport=transport)
     frames = collect(client, 60)
     assert [NALS[codec](f) for f in frames] == FRAMES[codec][:60]
@@ -60,7 +60,7 @@ def test_video_arrives_exactly(make_server, write, connect, codec, transport):
 
 def test_frames_are_paced_in_real_time(make_server, write, connect):
     server = make_server()
-    server.add_stream("/v", file=video_file(write), fps=FPS)
+    add_file(server, "/v", video_file(write), fps=FPS)
     client = play(server, connect, transport="udp")
     frames = collect(client, 76)
     taken = frames[-1][0].arrived - frames[0][0].arrived
@@ -77,7 +77,7 @@ def test_frames_are_paced_in_real_time(make_server, write, connect):
 def test_sender_reports_tie_both_tracks_to_one_clock(make_server, write, connect, transport):
     server = make_server()
     sound = write("a.aac", b"".join(map(samples.adts, samples.aac_frames(94))))
-    server.add_stream("/v", file=video_file(write), fps=FPS, audio=sound)
+    add_file(server, "/v", video_file(write), fps=FPS, audio=sound)
     client = play(server, connect, transport=transport, tracks=2)
     client.pump(3, until=lambda: {r.track for r in client.reports} == {0, 1})
     reports = {r.track: r for r in client.reports}
@@ -108,7 +108,7 @@ AUDIO_FILES = {
 def test_raw_audio_files(make_server, write, connect, name, transport):
     file, data, size, clock, payload_type, per_packet = AUDIO_FILES[name]
     server = make_server()
-    server.add_stream("/v", file=video_file(write), fps=FPS, audio=write(file, data))
+    add_file(server, "/v", video_file(write), fps=FPS, audio=write(file, data))
     client = play(server, connect, transport=transport, tracks=2)
     assert client.pump(3, until=lambda: len(client.of(1)) >= 40)
     packets = client.of(1)[:40]
@@ -122,7 +122,7 @@ def test_aac_file(make_server, write, connect):
     frames = samples.aac_frames(94)
     frames[5] = samples.filler(3000)   # needs three packets
     server = make_server()
-    server.add_stream("/v", file=video_file(write), fps=FPS, audio=write("a.aac", b"".join(map(samples.adts, frames))))
+    add_file(server, "/v", video_file(write), fps=FPS, audio=write("a.aac", b"".join(map(samples.adts, frames))))
     client = play(server, connect, tracks=2)
     assert client.pump(3, until=lambda: sum(p.marker for p in client.of(1)) >= 60)
     packets = client.of(1)
@@ -135,7 +135,7 @@ def test_aac_file(make_server, write, connect):
 def test_opus_file(make_server, write, connect):
     packets_in = samples.opus_packets(100)
     server = make_server()
-    server.add_stream("/v", file=video_file(write), fps=FPS, audio=write("a.opus", samples.ogg_opus(packets_in)))
+    add_file(server, "/v", video_file(write), fps=FPS, audio=write("a.opus", samples.ogg_opus(packets_in)))
     client = play(server, connect, tracks=2)
     assert client.pump(3, until=lambda: len(client.of(1)) >= 50)
     packets = client.of(1)[:50]
@@ -146,7 +146,7 @@ def test_opus_file(make_server, write, connect):
 def test_wav_file(make_server, write, connect):
     data = samples.filler(2 * 2 * 48000)
     server = make_server()
-    server.add_stream("/v", file=video_file(write), fps=FPS, audio=write("a.wav", samples.wav(data, 48000, 2)))
+    add_file(server, "/v", video_file(write), fps=FPS, audio=write("a.wav", samples.wav(data, 48000, 2)))
     client = play(server, connect, tracks=2)
     assert client.pump(3, until=lambda: len(client.of(1)) >= 100)
     received = b"".join(p.payload for p in client.of(1)[:100])
@@ -157,7 +157,7 @@ def test_wav_file(make_server, write, connect):
 
 def test_either_track_can_be_played_alone(make_server, write, connect):
     server = make_server()
-    server.add_stream("/v", file=video_file(write), fps=FPS, audio=write("a.al", samples.filler(16000)))
+    add_file(server, "/v", video_file(write), fps=FPS, audio=write("a.al", samples.filler(16000)))
     for track in (0, 1):
         client = connect(server, "/v")
         client.describe()
@@ -169,7 +169,7 @@ def test_either_track_can_be_played_alone(make_server, write, connect):
 
 def test_audio_longer_than_the_video_is_cut(make_server, write, connect):
     server = make_server()             # 0.4 s of picture, 2 s of sound
-    server.add_stream("/v", file=video_file(write, frames=FRAMES["h264"][:20]), fps=FPS,
+    add_file(server, "/v", video_file(write, frames=FRAMES["h264"][:20]), fps=FPS,
                       audio=write("a.al", samples.filler(16000)), loop=False)
     client = play(server, connect, tracks=2)
     client.pump(1.0)
@@ -179,7 +179,7 @@ def test_audio_longer_than_the_video_is_cut(make_server, write, connect):
 
 def test_audio_shorter_than_the_video_leaves_silence(make_server, write, connect):
     server = make_server()
-    server.add_stream("/v", file=video_file(write), fps=FPS, audio=write("a.al", samples.filler(160 * 10)))
+    add_file(server, "/v", video_file(write), fps=FPS, audio=write("a.al", samples.filler(160 * 10)))
     client = play(server, connect, tracks=2)
     collect(client, 150)               # one and a half passes
     assert len(client.of(1)) == 20     # ten packets in each
@@ -190,7 +190,7 @@ def test_audio_shorter_than_the_video_leaves_silence(make_server, write, connect
 # ---------------------------------------------------------------- loop, end, seek, pause
 def test_loop_carries_on(make_server, write, connect):
     server = make_server()
-    server.add_stream("/v", file=video_file(write, frames=FRAMES["h264"][:20]), fps=FPS)
+    add_file(server, "/v", video_file(write, frames=FRAMES["h264"][:20]), fps=FPS)
     client = play(server, connect)
     frames = collect(client, 70)
     assert [NALS["h264"](f) for f in frames] == [FRAMES["h264"][i % 20] for i in range(70)]
@@ -200,7 +200,7 @@ def test_loop_carries_on(make_server, write, connect):
 
 def test_no_loop_stops_and_can_start_again(make_server, write, connect):
     server = make_server()
-    server.add_stream("/v", file=video_file(write, frames=FRAMES["h264"][:20]), fps=FPS, loop=False)
+    add_file(server, "/v", video_file(write, frames=FRAMES["h264"][:20]), fps=FPS, loop=False)
     client = play(server, connect)
     collect(client, 20)
     client.pump(0.3)
@@ -215,7 +215,7 @@ def test_no_loop_stops_and_can_start_again(make_server, write, connect):
 @pytest.mark.parametrize("asked, first", [(0.0, 0), (0.19, 0), (0.2, 10), (1.0, 50), (1.19, 50), (1.999, 90)])
 def test_seek_starts_at_the_keyframe_before(make_server, write, connect, asked, first):
     server = make_server()
-    server.add_stream("/v", file=video_file(write), fps=FPS)
+    add_file(server, "/v", video_file(write), fps=FPS)
     client = connect(server, "/v")
     client.open()
     reply = client.play(f"npt={asked}-")
@@ -227,7 +227,7 @@ def test_seek_starts_at_the_keyframe_before(make_server, write, connect, asked, 
 def test_seek_moves_the_sound_too(make_server, write, connect):
     data = samples.filler(160 * 100)
     server = make_server()
-    server.add_stream("/v", file=video_file(write), fps=FPS, audio=write("a.al", data))
+    add_file(server, "/v", video_file(write), fps=FPS, audio=write("a.al", data))
     client = connect(server, "/v")
     client.open(tracks=2)
     client.play("npt=1.0-")
@@ -237,7 +237,7 @@ def test_seek_moves_the_sound_too(make_server, write, connect):
 
 def test_seek_while_playing(make_server, write, connect):
     server = make_server()
-    server.add_stream("/v", file=video_file(write), fps=FPS)
+    add_file(server, "/v", video_file(write), fps=FPS)
     client = play(server, connect)
     collect(client, 5)
     client.send_raw(f"PLAY {client.url} RTSP/1.0\r\nCSeq: 99\r\nSession: {client.session}\r\n"
@@ -271,7 +271,7 @@ def pause(client):
 
 def test_pause_stops_and_play_resumes(make_server, write, connect):
     server = make_server()
-    server.add_stream("/v", file=video_file(write), fps=FPS)
+    add_file(server, "/v", video_file(write), fps=FPS)
     client = play(server, connect)
     collect(client, 10)
     pause(client)
@@ -287,7 +287,7 @@ def test_pause_stops_and_play_resumes(make_server, write, connect):
 
 def test_stream_pause_and_resume(make_server, write, connect):
     server = make_server(session_timeout=1)
-    stream = server.add_stream("/v", file=video_file(write), fps=FPS)
+    stream = add_file(server, "/v", video_file(write), fps=FPS)
     client = play(server, connect, transport="udp")
     collect(client, 5)
     stream.pause()
@@ -302,7 +302,7 @@ def test_stream_pause_and_resume(make_server, write, connect):
 
 def test_viewers_are_independent(make_server, write, connect):
     server = make_server()
-    stream = server.add_stream("/v", file=video_file(write), fps=FPS)
+    stream = add_file(server, "/v", video_file(write), fps=FPS)
     first = play(server, connect)
     collect(first, 30)
     second = play(server, connect, start="npt=1.6-")
@@ -314,7 +314,7 @@ def test_viewers_are_independent(make_server, write, connect):
 
 def test_many_viewers_at_once(make_server, write, connect):
     server = make_server()
-    stream = server.add_stream("/v", file=video_file(write), fps=FPS)
+    stream = add_file(server, "/v", video_file(write), fps=FPS)
     clients = [play(server, connect, transport="udp") for _ in range(20)]
     wait_for(lambda: stream.viewers == 20)
     for client in clients:

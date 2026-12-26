@@ -8,7 +8,7 @@ import pytest
 
 import depacketize
 import samples
-from conftest import wait_for
+from conftest import add_file, wait_for
 from rtsp_server.store import BLOCK, Chunks, Frames, Slices, Spool, map_file
 from test_playback import collect, play
 
@@ -61,7 +61,7 @@ def memory_of(build):
 def test_adding_a_large_file_takes_little_memory(make_server, big, video, audio):
     server = make_server(start=False)
     stream, kept, peak = memory_of(
-        lambda: server.add_stream("/x", file=big[video], audio=big[audio] if audio else None))
+        lambda: add_file(server, "/x", big[video], audio=big[audio] if audio else None))
     assert stream.frames
     assert audio is None or stream.audio.frames
     assert kept < SIZE / 10, f"{kept / MEGABYTE:.1f} MB kept for a {SIZE // MEGABYTE} MB file"
@@ -81,21 +81,21 @@ def test_large_files_read_with_pyav(make_server, tmp_path, name, options):
     size = path.stat().st_size
     assert size > 4 * MEGABYTE, "too small to prove anything"
     server = make_server(start=False)
-    stream, kept, peak = memory_of(lambda: server.add_stream("/x", file=str(path), **options))
+    stream, kept, peak = memory_of(lambda: add_file(server, "/x", str(path), **options))
     assert stream.frames
     assert kept < size / 8, f"{kept / MEGABYTE:.1f} MB kept for a {size / MEGABYTE:.1f} MB file"
 
 
 def test_a_large_file_plays_exactly_from_disk(make_server, big, connect):
     server = make_server()
-    server.add_stream("/v", file=big["v.h264"], fps=50)
+    add_file(server, "/v", big["v.h264"], fps=50)
     client = play(server, connect, start="npt=6.0-")
     got = [depacketize.h264_nals(f) for f in collect(client, 30)]
     assert got == big["frames"][300:330]
 
 
 def test_looped_and_shared_frames_read_the_same_twice(make_server, big):
-    stream = make_server(start=False).add_stream("/v", file=big["v.h264"])
+    stream = add_file(make_server(start=False), "/v", big["v.h264"])
     assert list(stream.frames[0]) == stream.frames[0] == big["frames"][0]
     assert stream.frames[-1] == big["frames"][-1]
     assert stream.frames[1:3] == big["frames"][1:3]
@@ -111,7 +111,7 @@ def test_removing_the_stream_lets_go_of_the_file(make_server, write, tmp_path, n
         data = samples.ogg_opus(samples.opus_packets(20)) if name == "a.opus" else bytes(1600)
         options["audio"] = write(name, data)
     server = make_server()
-    server.add_stream("/x", file=video, **options)
+    add_file(server, "/x", video, **options)
     server.remove_stream("/x")
 
     def free():                        # Windows refuses to delete a mapped file
@@ -182,7 +182,7 @@ def test_container_frames_come_from_the_file_itself(make_server, tmp_path, monke
     pytest.importorskip("av")
     from rtsp_server import media
     path = str(samples.write_container(tmp_path / name, noisy=True, **options))
-    stream = make_server(start=False).add_stream("/in_place", file=path)
+    stream = add_file(make_server(start=False), "/in_place", path)
     video, audio = stream.frames.pieces, stream.audio.frames
     assert video.copied < video.total / 50, "video was copied instead of read in place"
     assert audio.copied == 0
@@ -190,7 +190,7 @@ def test_container_frames_come_from_the_file_itself(make_server, tmp_path, monke
     # Pretend nothing can be found, so that everything is copied: the result
     # must be the same, byte for byte
     monkeypatch.setattr(media._Finder, "__call__", lambda self, raw, position: -1)
-    copy = make_server(start=False).add_stream("/copied", file=path)
+    copy = add_file(make_server(start=False), "/copied", path)
     assert copy.frames.pieces.copied > copy.frames.pieces.total / 2
     assert list(stream.frames) == list(copy.frames)
     assert list(audio) == list(copy.audio.frames)
@@ -214,7 +214,7 @@ def test_unsupported_sound_is_refused_before_the_video_is_read(make_server, tmp_
     path = str(samples.write_container(tmp_path / "v.mp4", audio="ac3"))
     monkeypatch.setattr(media, "split_nals", lambda data: pytest.fail("the video was read first"))
     with pytest.raises(ValueError, match="unsupported audio codec"):
-        make_server(start=False).add_stream("/x", file=path)
+        add_file(make_server(start=False), "/x", path)
 
 
 def test_repeated_copies_are_written_once(write):
@@ -286,7 +286,9 @@ try:
 except ImportError:
     pass
 def play(path, file):
-    for frame in server.add_stream(path, file=file).frames:   # as playing all of it would
+    stream = server.add_stream(path)
+    stream.set_file(file)
+    for frame in stream.frames:        # as playing all of it would
         pass
 play("/warm", sys.argv[2])             # nor what FFmpeg loads on first use
 before = peak()
@@ -329,9 +331,9 @@ def test_quick_indexing_matches_ffmpegs_filter(make_server, tmp_path, monkeypatc
     pytest.importorskip("av")
     from rtsp_server import media
     path = str(samples.write_container(tmp_path / name, noisy=True, **options))
-    quick = make_server(start=False).add_stream("/quick", file=path)
+    quick = add_file(make_server(start=False), "/quick", path)
     monkeypatch.setattr(media, "_length_size", lambda codec, settings: None)
-    filtered = make_server(start=False).add_stream("/filtered", file=path)
+    filtered = add_file(make_server(start=False), "/filtered", path)
     assert quick.keyframes == filtered.keyframes
     assert quick.parameter_sets == filtered.parameter_sets
     assert [quick.shown_at(i) for i in range(len(quick.frames))] \
@@ -383,8 +385,8 @@ def test_in_memory_holds_the_same_and_lets_go_of_the_file(make_server, tmp_path,
         else:
             samples.write_container(path, **options)
     server = make_server(start=False)
-    disk = server.add_stream("/disk", file=str(path))
-    memory = server.add_stream("/memory", file=str(path), in_memory=True)
+    disk = add_file(server, "/disk", str(path))
+    memory = add_file(server, "/memory", str(path), in_memory=True)
     frames = list(disk.frames)
     sound = list(disk.audio.frames) if disk.audio else None
     assert frames and list(memory.frames) == frames
@@ -401,7 +403,7 @@ def test_in_memory_lasts_only_for_that_stream(make_server, write):
     from rtsp_server.store import FileData
     path = write("v.h264", samples.annexb([n for f in samples.h264_frames(5) for n in f]))
     server = make_server(start=False)
-    server.add_stream("/a", file=str(path), in_memory=True)
+    add_file(server, "/a", str(path), in_memory=True)
     with pytest.raises(FileNotFoundError):
-        server.add_stream("/b", file="nothing.h264", in_memory=True)
+        add_file(server, "/b", "nothing.h264", in_memory=True)
     assert isinstance(map_file(path), FileData)

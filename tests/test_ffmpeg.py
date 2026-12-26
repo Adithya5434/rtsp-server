@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 import samples
+from conftest import add_file
 
 pytest.importorskip("av")
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is not installed")
@@ -36,7 +37,7 @@ def movies(tmp_path_factory):
 @pytest.mark.parametrize("name", ["h264", "h265", "bframes", "mjpeg"])
 def test_pictures_match_the_file(make_server, movies, name, transport):
     server = make_server()
-    server.add_stream("/v", file=movies[name], multicast=True)
+    add_file(server, "/v", movies[name], multicast=True)
     url = f"rtsp://127.0.0.1:{server.port}/v"
     source = hashes(["-i", movies[name]], 75)
     got = hashes(["-rtsp_transport", transport, "-i", url], 50)
@@ -52,7 +53,7 @@ def test_pictures_with_restart_markers(make_server, write, transport):
     assert all(b"\xff\xdd" in jpeg for jpeg in pictures), "no restart markers, nothing tested"
     path = write("r.mjpeg", b"".join(pictures))
     server = make_server()
-    server.add_stream("/v", file=path)
+    add_file(server, "/v", path)
     source = hashes(["-i", path], 40)
     got = hashes(["-rtsp_transport", transport, "-i", f"rtsp://127.0.0.1:{server.port}/v"], 25)
     assert len(got) == 25 and all(frame in source for frame in got), "a picture arrived damaged"
@@ -60,7 +61,7 @@ def test_pictures_with_restart_markers(make_server, write, transport):
 
 def test_seek(make_server, movies):
     server = make_server()
-    server.add_stream("/v", file=movies["h264"])
+    add_file(server, "/v", movies["h264"])
     url = f"rtsp://127.0.0.1:{server.port}/v"
     source = hashes(["-i", movies["h264"]], 75)
     got = hashes(["-rtsp_transport", "tcp", "-ss", "2", "-i", url], 10)
@@ -70,7 +71,7 @@ def test_seek(make_server, movies):
 
 def test_password(make_server, movies):
     server = make_server(username="viewer", password="test-only")
-    server.add_stream("/v", file=movies["h264"])
+    add_file(server, "/v", movies["h264"])
     url = f"rtsp://viewer:test-only@127.0.0.1:{server.port}/v"
     assert len(hashes(["-rtsp_transport", "tcp", "-i", url], 20)) == 20
 
@@ -80,7 +81,7 @@ def test_audio_decodes(make_server, write, name):
     video = write("v.h264", samples.annexb([n for f in samples.h264_frames(50) for n in f]))
     data = samples.ogg_opus([b"\xf8\xff\xfe"] * 100) if name == "a.opus" else samples.filler(16000)
     server = make_server()
-    server.add_stream("/v", file=video, audio=write(name, data))
+    add_file(server, "/v", video, audio=write(name, data))
     result = subprocess.run(
         ["ffmpeg", "-v", "error", "-rtsp_transport", "tcp", "-allowed_media_types", "audio",
          "-i", f"rtsp://127.0.0.1:{server.port}/v", "-t", "1", "-f", "null", "-"],

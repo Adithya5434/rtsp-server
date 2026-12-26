@@ -90,8 +90,9 @@ def main() -> None:
     server = RTSPServer(host=args.host, port=args.port, username=args.user, password=args.password)
     log.info("reading %s (a large file can take a minute)", args.file)
     started = time.perf_counter()
-    stream = server.add_stream(args.path, file=args.file, audio=args.audio, fps=float(args.fps),
-                               loop=not args.once, multicast=args.multicast, in_memory=args.in_memory)
+    stream = server.add_stream(args.path, multicast=args.multicast)
+    stream.set_file(args.file, audio=args.audio, fps=float(args.fps),
+                    loop=not args.once, in_memory=args.in_memory)
     log.info("read in %.1f seconds", time.perf_counter() - started)
     describe(stream)
 

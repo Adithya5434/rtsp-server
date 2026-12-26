@@ -18,7 +18,6 @@ from .rtp import RTPSender
 from .session import AUDIO, VIDEO, Session, Track
 from .transport import parse_transport
 from .udp import open_udp
-from .store import keep_in_memory
 
 log = logging.getLogger(__name__)
 MAX_BODY = 64 * 1024
@@ -141,17 +140,15 @@ class RTSPServer:
             log.info("disconnected %s", peer)
 
 
-    def add_stream(self, path: str, file: str | None = None, codec: str | None = None, loop: bool = True, fps: float = 25,
-                   audio: str | None = None, audio_codec: str | None = None,
-                   multicast: bool = False, audio_rate: int = 48000,
-                   audio_channels: int = 2, in_memory: bool = False) -> Stream:
+    def add_stream(self, path: str, codec: str | None = None,
+                   audio_codec: str | None = None, multicast: bool = False,
+                   audio_rate: int = 48000, audio_channels: int = 2) -> Stream:
+        """Create a stream. Give it a file with set_file(), or feed it live."""
         path = "/" + path.strip("/")
         if path in self.streams:
             raise ValueError(f"stream already exists: {path}")
-        # Files are read from disk as they are played, or held in memory if asked
-        with keep_in_memory(in_memory):
-            stream = Stream(path, file, codec, loop, fps, server=self, audio=audio, audio_codec=audio_codec,
-                            multicast=multicast, audio_rate=audio_rate, audio_channels=audio_channels)
+        stream = Stream(path, codec, server=self, audio_codec=audio_codec, multicast=multicast,
+                        audio_rate=audio_rate, audio_channels=audio_channels)
         self.streams[path] = stream
         return stream
 

@@ -26,6 +26,18 @@ def wait_for(condition, timeout: float = 5, what: str = "condition"):
         time.sleep(0.005)
 
 
+def add_file(server: RTSPServer, path: str, file: str, codec: str | None = None,
+             multicast: bool = False, **options):
+    """A stream that serves a file; nothing is left behind if the file is refused."""
+    stream = server.add_stream(path, codec, multicast=multicast)
+    try:
+        stream.set_file(file, **options)
+    except BaseException:
+        server.remove_stream(path)
+        raise
+    return stream
+
+
 @pytest.fixture(autouse=True)
 def collect_garbage():
     """Run clean-up now, so a "left open" warning lands on the test that caused it."""

@@ -408,6 +408,40 @@ def test_restart(make_server, connect):
     assert connect(server, "/x").request("OPTIONS").status == 200
 
 
+def test_is_running(make_server):
+    server = make_server(start=False)
+    assert server.is_running is False
+    server.start()
+    assert server.is_running is True
+    server.stop()
+    assert server.is_running is False
+    server.start()
+    assert server.is_running is True
+
+
+def test_is_not_running_after_a_failed_start(make_server):
+    busy = make_server()
+    server = make_server(start=False, port=busy.port)
+    with pytest.raises(OSError):
+        server.start()
+    assert server.is_running is False
+
+
+@pytest.mark.parametrize("with_file", [True, False])
+def test_hevc_is_another_name_for_h265(make_server, write, connect, with_file):
+    frames = samples.h265_frames(10)
+    data = samples.annexb([n for f in frames for n in f])
+    server = make_server()
+    if with_file:
+        stream = server.add_stream("/x", file=write("video.bin", data), codec="hevc")
+    else:
+        stream = server.add_stream("/x", codec="hevc")
+        stream.send_frame(samples.annexb(frames[0]))
+        wait_for(lambda: stream.ready)
+    assert stream.codec == "h265"
+    assert "a=rtpmap:96 H265/90000" in connect(server, "/x").describe()
+
+
 def test_paths_are_normalised_and_unique(make_server, write):
     server = make_server(start=False)
     path = write("v.h264", VIDEO)

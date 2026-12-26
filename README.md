@@ -155,10 +155,11 @@ See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/ma
 | Call | What it does |
 |---|---|
 | `RTSPServer(host="127.0.0.1", port=8554, session_timeout=60, username=None, password=None)` | Creates a server |
-| `server.add_stream(path, file=None, codec=None, loop=True, fps=25, audio=None, audio_codec=None, multicast=False, audio_rate=48000, audio_channels=2)` | Adds a stream and returns it. Without `file`, give `codec="h264"`, `"h265"`, `"mjpeg"` or `"mpegts"` |
+| `server.add_stream(path, file=None, codec=None, loop=True, fps=25, audio=None, audio_codec=None, multicast=False, audio_rate=48000, audio_channels=2)` | Adds a stream and returns it. Without `file`, give `codec="h264"`, `"h265"` (or `"hevc"`), `"mjpeg"` or `"mpegts"` |
 | `server.remove_stream(path)` | Removes a stream and disconnects its viewers |
 | `server.run()` | Runs until Ctrl+C |
 | `server.start()`, `server.stop()` | Runs in the background, then stops |
+| `server.is_running` | `True` while the server is running |
 | `stream.send_frame(data, timestamp=None)` | Sends one frame (streams without a file). `timestamp` is in seconds |
 | `stream.send_audio(data, timestamp=None)` | Sends audio (live streams with `audio_codec` `"aac"`, `"pcma"`, `"pcmu"`, `"l16"`, `"l24"`, `"opus"`, `"mp3"`, `"g722"` or `"g726"`) |
 | `stream.pause()`, `stream.resume()` | Stops and restarts sending to all viewers |

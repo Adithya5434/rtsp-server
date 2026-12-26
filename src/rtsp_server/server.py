@@ -58,6 +58,11 @@ class RTSPServer:
         self.sessions: dict[str, Session] = {}
 
 
+    @property
+    def is_running(self) -> bool:
+        """True from a successful start() until the server stops."""
+        return self._loop is not None
+
     def start(self) -> None:
         started = Future()
         self._thread = threading.Thread(target=lambda: asyncio.run(self._main(started)), daemon=True)

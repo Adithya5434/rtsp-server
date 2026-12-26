@@ -44,6 +44,8 @@ class Stream:
                 container = media.load(file, with_audio=audio is None)
                 codec = container.codec
             codec = codec or EXTENSIONS.get(Path(file).suffix.lower())
+        if codec == "hevc":            # H.265's other name, as FFmpeg calls it
+            codec = "h265"
         if codec == "mpegts" and (audio is not None or audio_codec is not None):
             raise ValueError("an MPEG-TS stream carries its own sound")
         if codec not in FORMATS:

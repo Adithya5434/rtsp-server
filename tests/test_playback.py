@@ -89,7 +89,9 @@ def test_sender_reports_tie_both_tracks_to_one_clock(make_server, write, connect
         behind = (report.timestamp - first.timestamp) & 0xFFFFFFFF
         return report.ntp - behind / clock
 
-    assert wall_time(0, 90000) == pytest.approx(wall_time(1, 48000), abs=0.01)
+    # Each report reads two clocks, which before Python 3.13 step 16 ms on Windows
+    slack = 0.01 + 2 * time.get_clock_info("monotonic").resolution
+    assert wall_time(0, 90000) == pytest.approx(wall_time(1, 48000), abs=slack)
 
 
 AUDIO_FILES = {

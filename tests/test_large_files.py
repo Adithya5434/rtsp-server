@@ -262,6 +262,9 @@ import sys
 from rtsp_server import RTSPServer
 
 def peak():                            # the most memory this process has had, in bytes
+    if sys.platform == "linux":        # ru_maxrss would start at the parent's peak
+        with open("/proc/self/status") as status:
+            return next(int(line.split()[1]) * 1024 for line in status if line.startswith("VmHWM:"))
     if sys.platform != "win32":
         import resource
         return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
@@ -282,10 +285,12 @@ try:
     import av                          # its own memory is not the file's
 except ImportError:
     pass
+def play(path, file):
+    for frame in server.add_stream(path, file=file).frames:   # as playing all of it would
+        pass
+play("/warm", sys.argv[2])             # nor what FFmpeg loads on first use
 before = peak()
-stream = server.add_stream("/x", file=sys.argv[1])
-for frame in stream.frames:            # as playing the whole file would
-    pass
+play("/x", sys.argv[1])
 print(peak() - before)
 """
 
@@ -295,15 +300,17 @@ def test_the_whole_process_stays_small(tmp_path, name):
     """Counts all of the process's memory, including pages of mapped files."""
     if name != "v.h264":
         pytest.importorskip("av")
-    path = tmp_path / name
+    path, small = tmp_path / name, tmp_path / ("small_" + name)
     if name == "v.h264":
         nals = [samples.H264_SPS, samples.H264_PPS, b"\x65\x88" + b"\x55" * 40000]
         path.write_bytes(samples.annexb(nals) * 1000)      # quick to make
+        small.write_bytes(samples.annexb(nals))
     else:
         samples.write_container(path, frames=150, width=640, height=480, gop=25, noisy=True)
+        samples.write_container(small, frames=2, width=640, height=480, noisy=True)
     size = path.stat().st_size
     assert size > 25 * MEGABYTE, "too small to prove anything"
-    result = subprocess.run([sys.executable, "-c", MEASURE, str(path)],
+    result = subprocess.run([sys.executable, "-c", MEASURE, str(path), str(small)],
                             capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
     grew = int(result.stdout)

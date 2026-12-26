@@ -18,7 +18,9 @@ def hashes(arguments, count, stream="v"):
         ["ffmpeg", "-v", "error", *arguments, "-map", f"0:{stream}", f"-frames:{stream}", str(count), "-f", "framemd5", "-"],
         capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
-    assert not result.stderr.strip(), f"ffmpeg complained: {result.stderr}"
+    # Over UDP, ffmpeg reports a port that was taken and then tries another
+    errors = [line for line in result.stderr.splitlines() if "bind failed" not in line]
+    assert not "".join(errors).strip(), f"ffmpeg complained: {result.stderr}"
     return [line.split(",")[5].strip() for line in result.stdout.splitlines() if line and line[0] != "#"]
 
 

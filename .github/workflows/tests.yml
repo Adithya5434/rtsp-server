@@ -1,9 +1,8 @@
 name: Tests
 
 on:
-  push:
-    branches: ["**"]        # not tags: publishing runs the tests itself
   pull_request:
+  workflow_dispatch:        # the "Run workflow" button on the Actions page
   workflow_call:            # used by publish.yml
 
 permissions:

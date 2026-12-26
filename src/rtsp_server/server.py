@@ -2,6 +2,7 @@ import asyncio
 import ipaddress
 import logging
 import re
+import socket
 import threading
 import time
 from concurrent.futures import Future
@@ -116,6 +117,9 @@ class RTSPServer:
         self._writers.add(writer)
         self._nonces[writer] = auth.new_nonce()
         try:
+            # Send small packets at once (not every event loop does this itself)
+            writer.get_extra_info("socket").setsockopt(
+                socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             while True:
                 try:
                     request = await read_request(reader, lambda: self._touch_connection(writer))

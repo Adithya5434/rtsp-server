@@ -8,6 +8,7 @@ from .player import play
 from .rtp import RTPSender
 from .session import AUDIO, VIDEO, Session, Track
 from .stream import Stream
+from .udp import grow_send_buffer
 
 
 async def _open_pair(interface: str | None, ttl: int) -> tuple:
@@ -22,6 +23,7 @@ async def _open_pair(interface: str | None, ttl: int) -> tuple:
             if interface:              # which network card to send from
                 sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF,
                                 socket.inet_aton(interface))
+            grow_send_buffer(sock)
             sock.setblocking(False)
             transport, _protocol = await loop.create_datagram_endpoint(
                 asyncio.DatagramProtocol, sock=sock)

@@ -17,6 +17,14 @@ class _Receiver(asyncio.DatagramProtocol):
         pass                       # e.g. the viewer closed its port
 
 
+def grow_send_buffer(sock: socket.socket) -> None:
+    """Make room for the burst of packets a large keyframe turns into."""
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 2 * 1024 * 1024)
+    except OSError:
+        pass                       # the system's own size still works
+
+
 def _bind_pair(host: str) -> tuple[socket.socket, socket.socket, int]:
     """RTP uses an even port and RTCP the next one."""
     for _ in range(50):
@@ -27,6 +35,7 @@ def _bind_pair(host: str) -> tuple[socket.socket, socket.socket, int]:
             port = rtp.getsockname()[1]
             if port % 2 == 0:
                 rtcp.bind((host, port + 1))
+                grow_send_buffer(rtp)
                 return rtp, rtcp, port
         except OSError:
             pass

@@ -26,3 +26,4 @@ test.h264
 *.mjpg
 *.avi
 *.ts
+.coverage

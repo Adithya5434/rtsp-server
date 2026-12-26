@@ -14,3 +14,16 @@ dependencies = []
 [project.optional-dependencies]
 # MP4, MKV and other container files
 files = ["av>=17"]
+# For running the tests
+test = ["av>=17", "pytest>=8", "pytest-cov"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Strict: a warning, a typo in a mark or an unknown setting fails the run
+addopts = ["--strict-markers", "--strict-config"]
+filterwarnings = ["error"]
+xfail_strict = true
+
+[tool.coverage.run]
+source = ["rtsp_server"]
+branch = true

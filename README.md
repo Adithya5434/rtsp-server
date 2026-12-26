@@ -200,6 +200,15 @@ ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
 
 **The video is not encrypted**, so do not expose the server to the internet.
 
+## Tests
+
+```
+pip install -e ".[test]"
+pytest
+```
+
+The tests that use ffmpeg are skipped if it is not installed. A test marked `xfail` records a known bug.
+
 ## TODO
 
 - [x] Seeking

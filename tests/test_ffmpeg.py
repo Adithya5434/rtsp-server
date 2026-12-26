@@ -64,7 +64,8 @@ def test_seek(make_server, movies):
     url = f"rtsp://127.0.0.1:{server.port}/v"
     source = hashes(["-i", movies["h264"]], 75)
     got = hashes(["-rtsp_transport", "tcp", "-ss", "2", "-i", url], 10)
-    assert got == source[50:60]
+    # FFmpeg sometimes hands over one picture it received before seeking
+    assert source[50:59] in (got[:9], got[1:10])
 
 
 def test_password(make_server, movies):

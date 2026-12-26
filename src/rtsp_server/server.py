@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 import logging
 import re
 import threading
@@ -200,7 +201,9 @@ class RTSPServer:
                 return Response(401, {"WWW-Authenticate": auth.challenge(nonce)})
 
         try:
-            urlsplit(request.uri)
+            host = urlsplit(request.uri).netloc.rpartition("@")[2]
+            if host.startswith("["):   # Python 3.10 may not check this itself
+                ipaddress.ip_address(host[1:].partition("]")[0])
         except ValueError:             # such as "rtsp://["
             return Response(400)
         session = self._find_session(request)    # also marks it as alive

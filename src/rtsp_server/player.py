@@ -20,7 +20,7 @@ def send_video(session: Session, frame: list[bytes], clock: float,
     if track:                          # the viewer may have set up audio only
         fragment = session.stream.format.fragment
         payloads = [piece for nal in frame for piece in fragment(nal, MAX_PAYLOAD)]
-        send_packets(track, payloads, clock, due)
+        send_packets(track, payloads, clock, due, session.stream.format.MARKS_FRAMES)
 
 
 def send_audio(session: Session, frame: bytes, clock: float, due: float) -> None:
@@ -101,7 +101,8 @@ async def _play_file(session: Session) -> None:
             if not stream.paused:
                 # Stamped with when it is shown, which may differ from now
                 shown = session.origin + stream.shown_at(session.position)
-                send_video(session, stream.frames[session.position], shown, anchor + shown)
+                loops = round((session.played - video_at) / stream.duration)
+                send_video(session, stream.frame(session.position, loops), shown, anchor + shown)
             session.position += 1
         else:
             if not stream.paused:

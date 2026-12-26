@@ -1,6 +1,6 @@
 # rtsp-server
 
-A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264, H.265 and MJPEG video, with AAC, Opus, MP3, G.711, G.722, G.726 or uncompressed audio, to players such as ffplay, mpv and VLC, and has no dependencies outside the standard library (reading MP4 and MKV files is an optional extra).
+A small RTSP 1.0 ([RFC 2326](https://www.rfc-editor.org/rfc/rfc2326)) server library for Python. It streams H.264, H.265, MJPEG and MPEG-TS, with AAC, Opus, MP3, G.711, G.722, G.726 or uncompressed audio, to players such as ffplay, mpv and VLC, and has no dependencies outside the standard library (reading MP4 and MKV files is an optional extra).
 
 > Early version (0.x). The API may change.
 
@@ -21,7 +21,7 @@ Python 3.10 or newer is needed.
 pip install rtsp-server
 ```
 
-Some formats also need PyAV: MJPEG, MP4, MKV, MOV, WebM and AVI files, MP3 (files and live), and WAV files holding G.722, G.726 or G.711. To install it too:
+Some formats also need PyAV: MPEG-TS files, MJPEG, MP4, MKV, MOV, WebM and AVI files, MP3 (files and live), and WAV files holding G.722, G.726 or G.711. To install it too:
 
 ```
 pip install "rtsp-server[files]"
@@ -71,6 +71,14 @@ ffmpeg -i input.mp4 -an -c:v mjpeg -huffman default -pix_fmt yuvj420p -q:v 5 -f 
 
 The pictures must be baseline JPEG, 4:2:0 or 4:2:2, use the standard Huffman tables and be at most 2040 pixels a side. Make width and height multiples of 8, or players may show a few extra pixels at the edges. It needs far more bandwidth than H.264.
 
+An MPEG transport stream (`.ts`, 188-byte packets) is sent as it is, with whatever sound it holds; reading the file needs `[files]`. `fps` and `audio` are not used:
+
+```
+ffmpeg -i input.mp4 -c:v libx264 -g 25 -c:a aac -f mpegts video.ts
+```
+
+The times inside a transport stream start over when the file loops, so some players stutter there.
+
 Viewers can seek in files, but not in live streams. Playback starts at the keyframe at or before the requested time, so the file's keyframe spacing (`-g` above) sets how precise that is.
 
 To add sound to a raw video file, give an audio file as well:
@@ -114,6 +122,8 @@ Frames must already be encoded in the stream's codec, `h264` or `h265` (raw imag
 
 For MJPEG use `codec="mjpeg"` (needs `[files]`) and pass `send_frame()` one JPEG picture at a time.
 
+For MPEG-TS use `codec="mpegts"` and pass `send_frame()` pieces of the transport stream, cut anywhere. It needs no extra install.
+
 For sound, add `audio_codec="aac"` and call `send_audio()` with AAC in ADTS form, one or more whole frames at a time:
 
 ```python
@@ -145,7 +155,7 @@ See [examples/live_stream.py](https://github.com/Adithya5434/rtsp-server/blob/ma
 | Call | What it does |
 |---|---|
 | `RTSPServer(host="127.0.0.1", port=8554, session_timeout=60, username=None, password=None)` | Creates a server |
-| `server.add_stream(path, file=None, codec=None, loop=True, fps=25, audio=None, audio_codec=None, multicast=False, audio_rate=48000, audio_channels=2)` | Adds a stream and returns it. Without `file`, give `codec="h264"`, `"h265"` or `"mjpeg"` |
+| `server.add_stream(path, file=None, codec=None, loop=True, fps=25, audio=None, audio_codec=None, multicast=False, audio_rate=48000, audio_channels=2)` | Adds a stream and returns it. Without `file`, give `codec="h264"`, `"h265"`, `"mjpeg"` or `"mpegts"` |
 | `server.remove_stream(path)` | Removes a stream and disconnects its viewers |
 | `server.run()` | Runs until Ctrl+C |
 | `server.start()`, `server.stop()` | Runs in the background, then stops |
@@ -203,7 +213,8 @@ ffplay rtsp://admin:choose-your-own@192.168.1.5:8554/test
 - [x] Opus audio
 - [x] G.722, G.726 and MP3 audio
 - [x] MJPEG video
-- [ ] MPEG-TS and AV1
+- [x] MPEG-TS
+- [ ] AV1
 - [x] Multicast
 - [ ] Recording
 

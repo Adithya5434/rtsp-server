@@ -9,6 +9,7 @@ PAYLOAD_TYPE = 96
 NAL_IDR = 5
 NAL_SPS = 7
 NAL_PPS = 8
+MARKS_FRAMES = True
 PARAMETER_SETS = (NAL_SPS, NAL_PPS)   # settings a decoder needs before any picture
 
 

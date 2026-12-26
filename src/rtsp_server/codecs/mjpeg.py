@@ -9,6 +9,7 @@ from ..rtp import MAX_PAYLOAD
 
 NAME = "MJPEG"
 PAYLOAD_TYPE = 26                      # fixed number for JPEG
+MARKS_FRAMES = True
 PARAMETER_SETS = ()                    # every picture carries its own settings
 RTP_HEADER = 12
 

@@ -11,6 +11,7 @@ PAYLOAD_TYPE = 96
 NAL_VPS = 32
 NAL_SPS = 33
 NAL_PPS = 34
+MARKS_FRAMES = True
 PARAMETER_SETS = (NAL_VPS, NAL_SPS, NAL_PPS)
 FRAGMENT = 49                          # NAL type of one piece of a split NAL
 

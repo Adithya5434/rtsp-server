@@ -4,14 +4,14 @@ from bisect import bisect_right
 from pathlib import Path
 
 from . import media
-from .codecs import aac, adpcm, g711, h264, h265, mjpeg, mp3, opus, pcm
+from .codecs import aac, adpcm, g711, h264, h265, mjpeg, mp3, mpegts, opus, pcm
 from .codecs.h264 import split_nals
 
 log = logging.getLogger(__name__)
-FORMATS = {"h264": h264, "h265": h265, "mjpeg": mjpeg}
+FORMATS = {"h264": h264, "h265": h265, "mjpeg": mjpeg, "mpegts": mpegts}
 EXTENSIONS = {".h264": "h264", ".264": "h264",
               ".h265": "h265", ".265": "h265", ".hevc": "h265",
-              ".mjpeg": "mjpeg", ".mjpg": "mjpeg"}
+              ".mjpeg": "mjpeg", ".mjpg": "mjpeg", ".ts": "mpegts"}
 AUDIO_CODECS = ("aac", "pcma", "pcmu", "l16", "l24", "opus", "mp3", "g726", *adpcm.BITS)
 # Any other audio file is read as AAC
 AUDIO_EXTENSIONS = {".al": "pcma", ".alaw": "pcma", ".pcma": "pcma",
@@ -41,6 +41,8 @@ class Stream:
                 container = media.load(file, with_audio=audio is None)
                 codec = container.codec
             codec = codec or EXTENSIONS.get(Path(file).suffix.lower())
+        if codec == "mpegts" and (audio is not None or audio_codec is not None):
+            raise ValueError("an MPEG-TS stream carries its own sound")
         if codec not in FORMATS:
             raise ValueError(f"unknown or missing codec: {codec}")
 
@@ -97,6 +99,7 @@ class Stream:
         self._sets = {}                # NAL type -> latest parameter set
         # MJPEG pictures are cut into RTP payloads as they arrive
         self._jpeg = mjpeg.Packetizer() if codec == "mjpeg" else None
+        self._ts = mpegts.Live() if codec == "mpegts" else None
         self._server = server
         self._viewers = set()          # sessions that are playing
         # Container files say when each frame is shown; raw files do not
@@ -117,6 +120,12 @@ class Stream:
             if container.audio:
                 self.audio, self.has_audio = container.audio, True
                 self.audio_codec = getattr(container.audio, "codec", "aac")
+        elif file is not None and self._ts:
+            ts = mpegts.load(file)     # each "frame" is one RTP payload
+            self.frames = [[payload] for payload in ts.payloads]
+            self._shown = self._sent = ts.times
+            self._length = ts.duration
+            self._counts = ts.counts
         elif file is not None and self._jpeg:
             self.frames = [self._jpeg(jpeg) for jpeg in mjpeg.read_file(file)]
             if not self.frames:
@@ -135,6 +144,8 @@ class Stream:
         # Frame numbers where decoding can start
         self.keyframes = [i for i, frame in enumerate(self.frames)
                           if any(self.format.is_keyframe(nal) for nal in frame)]
+        if file is not None and self._ts:
+            self.keyframes = ts.keyframes
 
     @property
     def parameter_sets(self) -> list[bytes] | None:
@@ -159,6 +170,13 @@ class Stream:
     def shown_at(self, index: int) -> float:
         """When a file's frame is displayed, in seconds from the start."""
         return index / self.fps if self._shown is None else self._shown[index]
+
+    def frame(self, index: int, loops: int) -> list[bytes]:
+        """A file's frame as sent on this pass of the file."""
+        if self._ts and loops:         # a transport stream has clocks inside
+            return [mpegts.restamp(payload, loops, self.duration, self._counts)
+                    for payload in self.frames[index]]
+        return self.frames[index]
 
     def sent_at(self, index: int) -> float:
         """When to send it. Earlier than shown_at() if there are B-frames."""
@@ -273,6 +291,8 @@ class Stream:
             except ValueError as error:
                 log.warning("%s: %s", self.path, error)
                 return
+        elif self._ts:                 # any piece of a transport stream
+            nals = self._ts(data)
         else:
             nals = split_nals(data)
         if not nals:

@@ -74,6 +74,7 @@ class Session:
     queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=150))
     need_keyframe: bool = True
     last_seen: float = field(default_factory=time.monotonic)
+    blocked_since: float | None = None    # waiting for the viewer to read
 
     def touch(self) -> None:
         """The viewer showed a sign of life."""
@@ -96,7 +97,11 @@ class Session:
 
     async def flush(self) -> None:
         if any(not track.udp for track in self.tracks.values()):
-            await self.writer.drain()
+            self.blocked_since = time.monotonic()
+            try:
+                await self.writer.drain()
+            finally:
+                self.blocked_since = None
 
     def close(self) -> None:
         if self.task:

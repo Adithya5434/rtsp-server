@@ -70,7 +70,7 @@ server.stop()
 
 | Call | What it does |
 |---|---|
-| `RTSPServer(host="127.0.0.1", port=8554, session_timeout=60, username=None, password=None)` | Creates a server |
+| `RTSPServer(host="127.0.0.1", port=8554, session_timeout=60, username=None, password=None, max_connections=100)` | Creates a server |
 | `server.start()`, `server.stop()` | Runs in the background, then stops |
 | `server.run()` | Runs until Ctrl+C |
 | `server.is_running` | `True` while the server is running |

@@ -22,6 +22,8 @@ from .udp import open_udp
 
 log = logging.getLogger(__name__)
 MAX_BODY = 64 * 1024
+SESSIONS_PER_CONNECTION = 4           # a viewer needs one
+CLOSE_GRACE = 5                       # seconds to send what is left when closing
 
 
 async def read_request(reader: asyncio.StreamReader, on_binary=None) -> Request:
@@ -44,12 +46,15 @@ async def read_request(reader: asyncio.StreamReader, on_binary=None) -> Request:
 class RTSPServer:
     def __init__(self, host: str = "127.0.0.1", port: int = 8554,
                  session_timeout: int = 60,
-                 username: str | None = None, password: str | None = None):
+                 username: str | None = None, password: str | None = None,
+                 max_connections: int = 100):
         if (username is None) != (password is None):
             raise ValueError("give both username and password, or neither")
         self.username = username
         self.password = password
+        self.max_connections = max_connections
         self._nonces = {}              # one random value per connection
+        self._heard = {}               # when each connection last made a request
         self.host = host
         self.port = port
         self.session_timeout = session_timeout
@@ -104,17 +109,23 @@ class RTSPServer:
         async with server:
             await self._stopping.wait()
             self._loop = None
+            server.close()             # no new connections from here on
             reaper.cancel()
             for session in list(self.sessions.values()):
                 self._end_session(session)
             for writer in list(self._writers):
-                writer.close()
+                self._close_connection(writer, grace=0)
 
 
     async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
+        if self._stopping.is_set() or len(self._writers) >= self.max_connections:
+            log.warning("refused %s: stopping, or too many connections", peer)
+            writer.close()
+            return
         log.info("connected %s", peer)
         self._writers.add(writer)
+        self._heard[writer] = time.monotonic()
         self._nonces[writer] = auth.new_nonce()
         try:
             # Send small packets at once (not every event loop does this itself)
@@ -126,6 +137,7 @@ class RTSPServer:
                 except RTSPError as error:
                     writer.write(Response(error.status).to_bytes())
                     break
+                self._heard[writer] = time.monotonic()
                 log.info("%s %s", request.method, request.uri)
                 response = await self._handle_request(request, writer)
                 if "cseq" in request.headers:
@@ -140,7 +152,8 @@ class RTSPServer:
                     self._end_session(session)
             self._writers.discard(writer)
             del self._nonces[writer]
-            writer.close()
+            del self._heard[writer]
+            self._close_connection(writer)
             log.info("disconnected %s", peer)
 
 
@@ -177,7 +190,18 @@ class RTSPServer:
         for session in list(self.sessions.values()):
             if session.stream is stream:
                 self._end_session(session)
-                session.writer.close()
+                self._close_connection(session.writer)
+
+    def _close_connection(self, writer: asyncio.StreamWriter, grace: float = CLOSE_GRACE) -> None:
+        """Close a connection, even if the viewer has stopped reading it."""
+        writer.close()
+        # close() sends what is waiting first, which takes for ever if nobody
+        # reads it. abort() throws it away.
+        if writer.transport.get_write_buffer_size():
+            if grace:
+                asyncio.get_running_loop().call_later(grace, writer.transport.abort)
+            else:
+                writer.transport.abort()
 
     def _touch_connection(self, writer: asyncio.StreamWriter) -> None:
         for session in self.sessions.values():
@@ -189,9 +213,20 @@ class RTSPServer:
             await asyncio.sleep(min(self.session_timeout / 2, 5))
             now = time.monotonic()
             for session in list(self.sessions.values()):
-                if now - session.last_seen > self.session_timeout:
+                # A live stream keeps a waiting viewer's session alive, so one
+                # that has stopped reading is noticed separately
+                stalled = (session.blocked_since is not None
+                           and now - session.blocked_since > self.session_timeout)
+                if stalled or now - session.last_seen > self.session_timeout:
                     log.info("session %s timed out", session.id)
                     self._end_session(session)
+                    if stalled:
+                        self._close_connection(session.writer, grace=0)
+            # A connection with no session must keep making requests
+            in_use = {session.writer for session in self.sessions.values()}
+            for writer in list(self._writers):
+                if writer not in in_use and now - self._heard[writer] > self.session_timeout:
+                    self._close_connection(writer, grace=0)
 
     async def _handle_request(self, request: Request, writer: asyncio.StreamWriter) -> Response:
         # OPTIONS only lists methods, so it needs no password
@@ -264,6 +299,8 @@ class RTSPServer:
                 return Response(454)
             if number in session.tracks or number in session.multicast_tracks or session.state != "ready":
                 return Response(455)        # changing a track is not supported
+        elif sum(s.writer is writer for s in self.sessions.values()) >= SESSIONS_PER_CONNECTION:
+            return Response(453)
         choice = parse_transport(request.headers.get("transport", ""), stream.multicast)
         if choice is None:
             return Response(461)

@@ -80,7 +80,7 @@ def split_frames(nals, head=lambda nal: nal) -> list[list]:
         nal = head(item)
         kind = nal_type(nal)
         is_picture = kind in (1, 5)
-        if has_picture and (kind in (6, 7, 8, 9) or (is_picture and nal[1] & 0x80)):
+        if has_picture and (kind in (6, 7, 8, 9) or (is_picture and len(nal) > 1 and nal[1] & 0x80)):
             frames.append(current)
             current, has_picture = [], False
         current.append(item)

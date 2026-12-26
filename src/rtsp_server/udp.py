@@ -49,10 +49,17 @@ async def open_udp(host: str, viewer_ip: str, on_data):
     rtp, rtcp, port = _bind_pair(host)
     loop = asyncio.get_running_loop()
     transports = []
-    for sock in (rtp, rtcp):
-        sock.setblocking(False)
-        transport, _ = await loop.create_datagram_endpoint(
-            lambda: _Receiver(viewer_ip, on_data), sock=sock
-        )
-        transports.append(transport)
+    try:
+        for sock in (rtp, rtcp):
+            sock.setblocking(False)
+            transport, _ = await loop.create_datagram_endpoint(
+                lambda: _Receiver(viewer_ip, on_data), sock=sock
+            )
+            transports.append(transport)
+    except BaseException:
+        for transport in transports:
+            transport.abort()
+        for sock in (rtp, rtcp)[len(transports):]:   # not yet a transport's
+            sock.close()
+        raise
     return tuple(transports), port

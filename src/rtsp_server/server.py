@@ -60,6 +60,7 @@ class RTSPServer:
         self.session_timeout = session_timeout
         self._loop = None
         self._thread = None
+        self._lifecycle = threading.RLock()   # start() and stop(), one at a time
         self._writers = set()
         self.streams: dict[str, Stream] = {}
         self.sessions: dict[str, Session] = {}
@@ -71,15 +72,25 @@ class RTSPServer:
         return self._loop is not None
 
     def start(self) -> None:
-        started = Future()
-        self._thread = threading.Thread(target=lambda: asyncio.run(self._main(started)), daemon=True)
-        self._thread.start()
-        started.result()  
+        with self._lifecycle:
+            if self._loop is not None:
+                raise RuntimeError("the server is already running")
+            started = Future()
+            self._thread = threading.Thread(target=lambda: asyncio.run(self._main(started)),
+                                            daemon=True)
+            self._thread.start()
+            started.result()
 
 
     def stop(self) -> None:
-        if self._loop:
-            self._loop.call_soon_threadsafe(self._stopping.set)
+        with self._lifecycle:          # a second caller waits for the first
+            loop = self._loop
+            if loop is None:
+                return
+            try:
+                loop.call_soon_threadsafe(self._stopping.set)
+            except RuntimeError:
+                pass                   # the server has just stopped by itself
             self._thread.join()
 
 
@@ -310,7 +321,8 @@ class RTSPServer:
         if session and (kind == "multicast") != bool(session.multicast_tracks):
             return Response(461)
         if kind == "multicast":
-            return await self._setup_multicast(stream, number, session, writer)
+            return await self._setup_multicast(stream, number, session, writer,
+                                               adding="session" in request.headers)
         if number == AUDIO:
             media = Track(writer, RTPSender(stream.audio.payload_type, stream.audio.sample_rate))
         else:
@@ -327,6 +339,10 @@ class RTSPServer:
                 media.udp, port = await open_udp(our_ip, viewer_ip, session.touch)
             except OSError:
                 return Response(500)
+            gone = self._gone(stream, session, adding="session" in request.headers)
+            if gone:
+                media.close()
+                return Response(gone)
             media.address = (viewer_ip, first)
             media.rtcp_address = (viewer_ip, second)
             transport = (f"RTP/AVP;unicast;client_port={first}-{second};"
@@ -336,7 +352,7 @@ class RTSPServer:
         return self._setup_reply(session, transport)
 
     async def _setup_multicast(self, stream: Stream, number: int, session: Session | None,
-                               writer: asyncio.StreamWriter) -> Response:
+                               writer: asyncio.StreamWriter, adding: bool) -> Response:
         async with self._group_lock:   # two viewers must not create two senders
             if stream._broadcast is None:
                 try:
@@ -345,12 +361,36 @@ class RTSPServer:
                     log.exception("cannot send multicast")
                     return Response(461)
         shared = stream._broadcast
+        gone = self._gone(stream, session, adding)
+        if gone:
+            self._release(stream, shared)
+            return Response(gone)
         session = session or Session(stream, writer)
         session.broadcast = shared
         session.multicast_tracks.add(number)
         port = shared.port_of(number)
         return self._setup_reply(session, (f"RTP/AVP;multicast;destination={shared.address};"
                                            f"port={port}-{port + 1};ttl={shared.ttl}"))
+
+    def _gone(self, stream: Stream, session: Session | None, adding: bool) -> int | None:
+        """SETUP waits while opening sockets. Did something end in the meantime?
+
+        Returns the status to answer with, or None to carry on.
+        """
+        if self._stopping.is_set():
+            return 503
+        if self.streams.get(stream.path) is not stream:
+            return 404
+        if adding and self.sessions.get(session.id) is not session:
+            return 454
+        return None
+
+    def _release(self, stream: Stream, shared: Broadcast | None) -> None:
+        """Close a multicast sender once no session uses it."""
+        if shared and not any(other.broadcast is shared for other in self.sessions.values()):
+            shared.close()
+            if stream._broadcast is shared:
+                stream._broadcast = None
 
     def _setup_reply(self, session: Session, transport: str) -> Response:
         self.sessions[session.id] = session
@@ -372,10 +412,7 @@ class RTSPServer:
         shared = session.broadcast
         if shared:
             shared.leave(session)
-            if not any(other.broadcast is shared for other in self.sessions.values()):
-                shared.close()         # the last multicast viewer has gone
-                if session.stream._broadcast is shared:
-                    session.stream._broadcast = None
+            self._release(session.stream, shared)   # if the last viewer has gone
 
     def _play(self, request: Request) -> Response:
         session = self._find_session(request)

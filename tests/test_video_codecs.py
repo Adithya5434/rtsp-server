@@ -74,3 +74,7 @@ def test_h265_sdp():
     values = dict(part.split("=", 1) for part in fmtp.split(" ", 1)[1].split(";"))
     assert [base64.b64decode(values[k]) for k in ("sprop-vps", "sprop-sps", "sprop-pps")] == \
         [samples.H265_VPS, samples.H265_SPS, samples.H265_PPS]
+
+
+def test_split_frames_accepts_a_picture_cut_off_after_one_byte():
+    assert h264.split_frames([b"\x45", b"\x45"]) == [[b"\x45", b"\x45"]]

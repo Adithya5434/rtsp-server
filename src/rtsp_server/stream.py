@@ -1,6 +1,7 @@
 import copy
 import logging
 import math
+import threading
 import time
 from bisect import bisect_right
 from pathlib import Path
@@ -69,6 +70,7 @@ class Stream:
         self._jpeg = mjpeg.Packetizer() if codec == "mjpeg" else None
         self._ts = mpegts.Live() if codec == "mpegts" else None
         self._next_audio = None        # when the next live audio frame is expected
+        self._audio_lock = threading.Lock()   # send_audio() from several threads
         self._mp3 = None               # splits live MP3 into frames
         # For live AAC this stays None until the first send_audio(), which
         # brings the decoder settings. The others need none from the data.
@@ -315,33 +317,34 @@ class Stream:
         """
         if self.file is not None or not self.has_audio:
             raise RuntimeError("send_audio() needs a live stream with an audio_codec")
-        if self.audio_codec == "aac":
-            audio, used = aac.parse(bytes(data))
-            if used != len(data):
-                raise ValueError("send_audio() needs whole ADTS frames")
-        elif self.audio_codec in pcm.WIDTHS:
-            audio = pcm.parse(bytes(data), self.audio_codec,
-                              self.audio.sample_rate, self.audio.channels)
-        elif self.audio_codec == "opus":
-            audio = opus.parse(bytes(data), self.audio.channels)
-        elif self.audio_codec in adpcm.BITS:
-            audio = adpcm.parse(bytes(data), self.audio_codec)
-        elif self.audio_codec == "mp3":
-            audio = self._mp3.parse(bytes(data))
-        else:
-            audio = g711.parse(bytes(data), self.audio_codec)
-        if not audio.frames:
-            return
-        if timestamp is None:
-            # Frames are evenly spaced. Only jump ahead to the clock after a gap,
-            # so uneven calls do not make the sound stutter. Never jump back:
-            # after a burst the sound simply runs on from where it was.
-            now = time.monotonic() - max(0, audio.duration - audio.frame_duration)
-            timestamp = self._next_audio
-            if timestamp is None or now - timestamp > 0.5:
-                timestamp = now
-        self._next_audio = timestamp + audio.duration
-        self._server._call(self._deliver_audio, audio, timestamp)
+        with self._audio_lock:
+            if self.audio_codec == "aac":
+                audio, used = aac.parse(bytes(data))
+                if used != len(data):
+                    raise ValueError("send_audio() needs whole ADTS frames")
+            elif self.audio_codec in pcm.WIDTHS:
+                audio = pcm.parse(bytes(data), self.audio_codec,
+                                  self.audio.sample_rate, self.audio.channels)
+            elif self.audio_codec == "opus":
+                audio = opus.parse(bytes(data), self.audio.channels)
+            elif self.audio_codec in adpcm.BITS:
+                audio = adpcm.parse(bytes(data), self.audio_codec)
+            elif self.audio_codec == "mp3":
+                audio = self._mp3.parse(bytes(data))
+            else:
+                audio = g711.parse(bytes(data), self.audio_codec)
+            if not audio.frames:
+                return
+            if timestamp is None:
+                # Frames are evenly spaced. Only jump ahead to the clock after a gap,
+                # so uneven calls do not make the sound stutter. Never jump back:
+                # after a burst the sound simply runs on from where it was.
+                now = time.monotonic() - max(0, audio.duration - audio.frame_duration)
+                timestamp = self._next_audio
+                if timestamp is None or now - timestamp > 0.5:
+                    timestamp = now
+            self._next_audio = timestamp + audio.duration
+            self._server._call(self._deliver_audio, audio, timestamp)
 
     def _deliver_audio(self, audio, when: float) -> None:
         frames = [(audio.start(i), frame) for i, frame in enumerate(audio.frames)]

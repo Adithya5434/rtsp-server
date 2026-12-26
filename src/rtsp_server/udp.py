@@ -25,16 +25,19 @@ def grow_send_buffer(sock: socket.socket) -> None:
         pass                       # the system's own size still works
 
 
-def _bind_pair(host: str) -> tuple[socket.socket, socket.socket, int]:
+def _bind_pair(host: str, scope: int = 0) -> tuple[socket.socket, socket.socket, int]:
     """RTP uses an even port and RTCP the next one."""
+    ipv6 = ":" in host
+    family = socket.AF_INET6 if ipv6 else socket.AF_INET
+    extra = (0, scope) if ipv6 else ()     # scope: which network card
     for _ in range(50):
-        rtp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        rtcp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        rtp = socket.socket(family, socket.SOCK_DGRAM)
+        rtcp = socket.socket(family, socket.SOCK_DGRAM)
         try:
-            rtp.bind((host, 0))
+            rtp.bind((host, 0, *extra))
             port = rtp.getsockname()[1]
             if port % 2 == 0:
-                rtcp.bind((host, port + 1))
+                rtcp.bind((host, port + 1, *extra))
                 grow_send_buffer(rtp)
                 return rtp, rtcp, port
         except OSError:
@@ -44,9 +47,9 @@ def _bind_pair(host: str) -> tuple[socket.socket, socket.socket, int]:
     raise OSError("no free UDP port pair")
 
 
-async def open_udp(host: str, viewer_ip: str, on_data):
+async def open_udp(host: str, viewer_ip: str, on_data, scope: int = 0):
     """Open our two UDP ports. Returns ((rtp, rtcp) transports, first port)."""
-    rtp, rtcp, port = _bind_pair(host)
+    rtp, rtcp, port = _bind_pair(host, scope)
     loop = asyncio.get_running_loop()
     transports = []
     try:

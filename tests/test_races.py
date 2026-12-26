@@ -127,3 +127,34 @@ def test_stop_from_two_threads(make_server):
     finally:
         sys.setswitchinterval(interval)
     assert not errors
+
+
+def test_calls_during_stop_stay_off_the_callers_thread(live, monkeypatch):
+    server, stream, client = live
+    client.request("OPTIONS")          # so there is a connection to close
+    closing, carry_on = threading.Event(), threading.Event()
+    real_close, real_deliver = server._close_connection, stream._deliver
+    threads = []
+
+    def close(*args, **kwargs):        # hold the server in the middle of stopping
+        closing.set()
+        carry_on.wait(5)
+        real_close(*args, **kwargs)
+
+    def deliver(*args):
+        threads.append(threading.current_thread())
+        real_deliver(*args)
+
+    monkeypatch.setattr(server, "_close_connection", close)
+    monkeypatch.setattr(stream, "_deliver", deliver)
+    stopper = threading.Thread(target=server.stop)
+    stopper.start()
+    assert closing.wait(5)
+    stream.send_frame(FRAME)
+    ran_here = threading.current_thread() in threads
+    carry_on.set()
+    stopper.join(10)
+    assert not ran_here
+    assert not server.is_running
+    stream.send_frame(FRAME)           # once stopped, it runs right here
+    assert threading.current_thread() in threads

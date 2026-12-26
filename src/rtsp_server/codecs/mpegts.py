@@ -45,16 +45,33 @@ class Live:
 
     def __init__(self):
         self._rest = b""
+        self._synced = False           # do we know where the packets start?
 
     def __call__(self, data: bytes) -> list[bytes]:
         data = self._rest + data
-        start = data.find(bytes([SYNC]))
-        if start < 0:
-            self._rest = b""
-            return []
-        end = start + (len(data) - start) // PACKET * PACKET
-        self._rest = data[end:]        # half a packet waits for the next call
-        return cut(data[start:end])
+        packets, at = [], 0
+        while True:
+            if not self._synced:
+                at = data.find(SYNC, at)
+                if at < 0:
+                    at = len(data)
+                    break
+            if at + PACKET > len(data):
+                break
+            if not self._synced:
+                # The sync byte also turns up inside packets. Believe this one
+                # only if what follows it, as far as it has arrived, agrees
+                if any(byte != SYNC for byte in data[at + PACKET:at + 3 * PACKET:PACKET]):
+                    at += 1
+                    continue
+                self._synced = True
+            elif data[at] != SYNC:     # bytes were lost: look for the start again
+                self._synced = False
+                continue
+            packets.append(data[at:at + PACKET])
+            at += PACKET
+        self._rest = data[at:]         # half a packet waits for the next call
+        return cut(b"".join(packets))
 
 
 @dataclass

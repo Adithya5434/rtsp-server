@@ -102,3 +102,24 @@ def test_restamp_wraps_the_33_bit_clock():
     packet = header + clock + bytes(SIZE - 12)
     out = mpegts.restamp(packet, 1, 1 / 90000 * 2, {})
     assert int.from_bytes(out[6:12], "big") >> 15 == 1
+
+
+@pytest.mark.parametrize("step", [200, 1000, 5000])
+def test_live_input_that_starts_inside_a_packet(step):
+    def packet(i):                     # a sync byte inside too, at a changing place
+        body = bytearray(bytes([1]) * 184)
+        body[40 + i % 7] = 0x47
+        return bytes([0x47, 1, 0, 0x10 | i % 16]) + bytes(body)
+
+    data = b"".join(map(packet, range(40)))
+    live = mpegts.Live()
+    out = b"".join(p for i in range(30, len(data), step) for p in live(data[i:i + step]))
+    assert out == data[SIZE:]
+
+
+def test_live_input_recovers_after_lost_bytes():
+    packets = [ts_packet(counter=i % 16) for i in range(20)]
+    live = mpegts.Live()
+    out = b"".join(live(b"".join(packets[:5]) + packets[5][:100] + b"".join(packets[6:])))
+    assert out.endswith(b"".join(packets[8:]))
+    assert len(out) % SIZE == 0

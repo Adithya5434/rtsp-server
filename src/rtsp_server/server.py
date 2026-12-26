@@ -76,8 +76,15 @@ class RTSPServer:
             if self._loop is not None:
                 raise RuntimeError("the server is already running")
             started = Future()
-            self._thread = threading.Thread(target=lambda: asyncio.run(self._main(started)),
-                                            daemon=True)
+
+            def serve():
+                try:
+                    asyncio.run(self._main(started))
+                finally:
+                    # Only now is it safe for _call() to use the caller's thread
+                    self._loop = None
+
+            self._thread = threading.Thread(target=serve, daemon=True)
             self._thread.start()
             started.result()
 
@@ -119,7 +126,6 @@ class RTSPServer:
         reaper = asyncio.create_task(self._expire_sessions())
         async with server:
             await self._stopping.wait()
-            self._loop = None
             server.close()             # no new connections from here on
             reaper.cancel()
             for session in list(self.sessions.values()):
@@ -333,18 +339,20 @@ class RTSPServer:
             transport = f"RTP/AVP/TCP;unicast;interleaved={first}-{second}"
         else:
             # Always send to the viewer's own IP, never to an address it names
-            viewer_ip = writer.get_extra_info("peername")[0]
+            # An IPv6 address has two more parts, which sending to it needs too
+            viewer_ip, _, *extra = writer.get_extra_info("peername")
             our_ip = writer.get_extra_info("sockname")[0]
+            scope = extra[1] if extra else 0
             try:
-                media.udp, port = await open_udp(our_ip, viewer_ip, session.touch)
+                media.udp, port = await open_udp(our_ip, viewer_ip, session.touch, scope)
             except OSError:
                 return Response(500)
             gone = self._gone(stream, session, adding="session" in request.headers)
             if gone:
                 media.close()
                 return Response(gone)
-            media.address = (viewer_ip, first)
-            media.rtcp_address = (viewer_ip, second)
+            media.address = (viewer_ip, first, *extra)
+            media.rtcp_address = (viewer_ip, second, *extra)
             transport = (f"RTP/AVP;unicast;client_port={first}-{second};"
                          f"server_port={port}-{port + 1}")
 
